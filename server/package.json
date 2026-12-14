@@ -1,7 +1,7 @@
 {
   "name": "server",
   "version": "0.0.1",
-  "description": "",
+  "description": "API REST e WebSocket do DevFlow (NestJS, Prisma, PostgreSQL e Socket.IO).",
   "author": "",
   "private": true,
   "license": "UNLICENSED",
