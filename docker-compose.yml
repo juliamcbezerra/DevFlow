@@ -5,7 +5,6 @@ services:
       dockerfile: Dockerfile
     ports:
       - "${SERVER_PORT}:3333"
-      - "5555:5555"
     env_file:
       - ./.env
     depends_on:
@@ -21,14 +20,10 @@ services:
         VITE_SOCKET_URL: ${VITE_SOCKET_URL}
     ports:
       - "${CLIENT_PORT}:5173"
-    env_file:
-      - ./.env
 
   db:
     container_name: devflow_db
     image: postgres:15
-    ports:
-      - "${DB_PORT}:5432"
     env_file:
       - ./.env
     volumes:
@@ -41,4 +36,3 @@ services:
 
 volumes:
   postgresql_data: {}
-  server_node_modules: {}
