@@ -2,8 +2,11 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { userService } from "../services/userService";
+import { ImagePickerModal } from "../components/ui/ImagePickerModal";
+import { ImageInput } from "../components/ui/ImageInput";
+import { useImagePicker } from "../hooks/useImagePicker";
 import { 
-    Camera, MapPin, Github, Linkedin, Globe, 
+    MapPin, Github, Linkedin, Globe, 
     ArrowRight, Check, Sparkles, Hash, Link as LinkIcon, X
 } from "lucide-react";
 
@@ -30,6 +33,21 @@ export default function Onboarding() {
     }
   });
 
+  // Image Pickers
+  const avatarPicker = useImagePicker({
+    onSuccess: (url) => {
+      setFormData(prev => ({ ...prev, avatarUrl: url }));
+    },
+    folderType: "profile-pictures"
+  });
+
+  const bannerPicker = useImagePicker({
+    onSuccess: (url) => {
+      setFormData(prev => ({ ...prev, bannerUrl: url }));
+    },
+    folderType: "user-banners"
+  });
+
   // Lista de tags sugeridas
   const suggestedTags = [
     "React", "Node.js", "TypeScript", "Python", "DevOps", 
@@ -44,23 +62,30 @@ export default function Onboarding() {
     }
   };
 
+  // 💥 FUNÇÃO DE SUBMIT ATUALIZADA PARA USAR O NOVO ENDPOINT
   const handleSubmit = async () => {
       setLoading(true);
       try {
-          const updatedUser = await userService.updateProfile({
-              bio: formData.bio,
-              location: formData.location,
-              avatarUrl: formData.avatarUrl,
-              bannerUrl: formData.bannerUrl,
-              interestTags: formData.interestTags,
-              socialLinks: formData.socialLinks
-          });
-          
-          updateUser(updatedUser); // Atualiza navbar imediatamente
-          navigate('/feed');
+        const profileData = {
+            bio: formData.bio,
+            location: formData.location,
+            avatarUrl: formData.avatarUrl,
+            bannerUrl: formData.bannerUrl,
+            interestTags: formData.interestTags,
+            socialLinks: formData.socialLinks
+        };
+
+        // 💡 Chama o novo método que usará a rota /users/me/onboarding
+        const finishedUser = await userService.finishOnboarding(profileData);
+        
+        // 2. Atualiza o Contexto de Autenticação com o objeto que contêm onboardingCompleted: true
+        updateUser(finishedUser); 
+        
+        // 3. Navega para o feed (o PrivateRoute/OnboardingGuard não deve mais bloquear)
+        navigate('/feed');
+
       } catch (error) {
-          console.error(error);
-          alert("Erro ao salvar perfil.");
+          console.error("Erro ao finalizar o onboarding:", error);
       } finally {
           setLoading(false);
       }
@@ -126,28 +151,22 @@ export default function Onboarding() {
                     <div className="space-y-6">
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             <div className="space-y-2">
-                                <label className="text-xs font-bold text-zinc-500 uppercase">Avatar URL</label>
-                                <div className="flex items-center gap-3 bg-zinc-950/50 p-3 rounded-xl border border-zinc-800 focus-within:border-violet-500/50 transition-colors">
-                                    <Camera size={18} className="text-zinc-500"/>
-                                    <input 
-                                        value={formData.avatarUrl}
-                                        onChange={e => setFormData({...formData, avatarUrl: e.target.value})}
-                                        placeholder="https://..."
-                                        className="bg-transparent w-full text-sm text-zinc-200 focus:outline-none"
-                                    />
-                                </div>
+                                <label className="text-xs font-bold text-zinc-500 uppercase">Foto de Perfil</label>
+                                <ImageInput
+                                    imageUrl={formData.avatarUrl}
+                                    placeholder="Clique para adicionar"
+                                    onClick={avatarPicker.openPicker}
+                                    size="lg"
+                                />
                             </div>
                             <div className="space-y-2">
-                                <label className="text-xs font-bold text-zinc-500 uppercase">Banner URL</label>
-                                <div className="flex items-center gap-3 bg-zinc-950/50 p-3 rounded-xl border border-zinc-800 focus-within:border-violet-500/50 transition-colors">
-                                    <Sparkles size={18} className="text-zinc-500"/>
-                                    <input 
-                                        value={formData.bannerUrl}
-                                        onChange={e => setFormData({...formData, bannerUrl: e.target.value})}
-                                        placeholder="https://..."
-                                        className="bg-transparent w-full text-sm text-zinc-200 focus:outline-none"
-                                    />
-                                </div>
+                                <label className="text-xs font-bold text-zinc-500 uppercase">Banner</label>
+                                <ImageInput
+                                    imageUrl={formData.bannerUrl}
+                                    placeholder="Clique para adicionar"
+                                    onClick={bannerPicker.openPicker}
+                                    size="lg"
+                                />
                             </div>
                         </div>
 
@@ -174,10 +193,30 @@ export default function Onboarding() {
                             />
                         </div>
                     </div>
+
+                    {/* Image Picker Modals */}
+                    <ImagePickerModal
+                        isOpen={avatarPicker.isOpen}
+                        onClose={avatarPicker.closePicker}
+                        onImageSelect={avatarPicker.handleImageSelect}
+                        title="Foto de Perfil"
+                        description="Faça upload ou insira um link para sua foto de perfil"
+                        currentImage={formData.avatarUrl}
+                        folderType="profile-pictures"
+                    />
+                    <ImagePickerModal
+                        isOpen={bannerPicker.isOpen}
+                        onClose={bannerPicker.closePicker}
+                        onImageSelect={bannerPicker.handleImageSelect}
+                        title="Banner do Perfil"
+                        description="Faça upload ou insira um link para o banner do seu perfil"
+                        currentImage={formData.bannerUrl}
+                        folderType="user-banners"
+                    />
                 </div>
             )}
 
-            {/* --- PASSO 2: INTERESSES (CORRIGIDO) --- */}
+            {/* --- PASSO 2: INTERESSES --- */}
             {step === 2 && (
                 <div className="animate-in fade-in slide-in-from-right-4 duration-300">
                     <h2 className="text-2xl font-bold text-white mb-2">O que você curte?</h2>

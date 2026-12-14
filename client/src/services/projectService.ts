@@ -7,6 +7,8 @@ export interface Project {
   slug: string;
   description?: string;
   avatarUrl?: string;
+  bannerUrl?: string;
+  socialLinks?: { github?: string; discord?: string; website?: string };
   tags: string[];
   owner: { name: string; username: string };
   _count: { members: number; posts: number };
@@ -39,6 +41,12 @@ export interface CreateProjectData {
   description?: string;
   tags?: string[];
   avatarUrl?: string;
+  bannerUrl?: string;
+  socialLinks?: {
+    github?: string;
+    discord?: string;
+    website?: string;
+  };
 }
 
 export const projectService = {
@@ -53,7 +61,7 @@ export const projectService = {
   },
 
   create: async (projectData: CreateProjectData) => {
-    const { data } = await api.post<Project>('/projects', projectData);
+    const { data } = await api.post<Project>('/projects/create', projectData);
     return data;
   },
 
@@ -63,5 +71,14 @@ export const projectService = {
 
   leave: async (idOrSlug: string) => {
     await api.delete(`/projects/${idOrSlug}/leave`);
-  }
+  },
+
+  update: async (id: string, data: Partial<CreateProjectData>) => {
+      const { data: updated } = await api.patch(`/projects/${id}`, data);
+      return updated;
+  },
+
+  delete: async (id: string) => {
+      await api.delete(`/projects/${id}`);
+  },
 };

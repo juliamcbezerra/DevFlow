@@ -1,18 +1,39 @@
-import { MapPin, Calendar, Link as LinkIcon, Edit3, UserPlus, UserCheck, Github, Linkedin, Instagram, Globe } from "lucide-react";
+import { MapPin, Calendar, Link as LinkIcon, Edit3, UserPlus, UserCheck, Github, Linkedin, Instagram, Globe, MessageCircle } from "lucide-react";
 import { UserProfile } from "../services/userService";
 import { useNavigate } from "react-router-dom";
+import { useState } from "react";
+import { FollowersModal } from "../components/followers/FollowersModal";
 
 interface ProfileHeaderProps {
   profile: UserProfile;
   onFollowToggle: () => void;
+  onRefresh?: () => Promise<void>;
 }
 
 // Helper Component para renderizar ícones sociais bonitos
 function SocialIconLink({ type, url }: { type: string, url?: string }) {
     if (!url || url.trim() === "") return null;
-    
-    // Garante que o link tenha https se não tiver
-    const href = url.startsWith('http') ? url : `https://${url}`;
+
+    const clean = url.trim();
+    let candidate: string;
+    if (clean.includes('://')) {
+      candidate = clean;
+    } else if (type === 'github' && !clean.includes('.')) {
+      candidate = `https://github.com/${clean.replace(/^@/, '')}`;
+    } else if (type === 'instagram' && !clean.includes('.')) {
+      candidate = `https://instagram.com/${clean.replace(/^@/, '')}`;
+    } else {
+      candidate = `https://${clean}`;
+    }
+
+    let href: string;
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+      href = parsed.toString();
+    } catch {
+      return null;
+    }
     
     // Configurações visuais por rede
     let Icon = LinkIcon;
@@ -37,11 +58,18 @@ function SocialIconLink({ type, url }: { type: string, url?: string }) {
     );
 }
 
-export function ProfileHeader({ profile, onFollowToggle }: ProfileHeaderProps) {
+export function ProfileHeader({ profile, onFollowToggle, onRefresh }: ProfileHeaderProps) {
   const navigate = useNavigate();
+  const [showFollowersModal, setShowFollowersModal] = useState(false);
+  const [showFollowingModal, setShowFollowingModal] = useState(false);
   
   const formatDate = (date: string) => {
     return new Date(date).toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+  };
+
+  const handleMessageClick = () => {
+      // Navega para o chat passando o perfil alvo no "state"
+      navigate('/chat', { state: { targetUser: profile } });
   };
 
   return (
@@ -93,16 +121,26 @@ export function ProfileHeader({ profile, onFollowToggle }: ProfileHeaderProps) {
                   <Edit3 size={16} /> Editar Perfil
                 </button>
               ) : (
-                <button 
-                  onClick={onFollowToggle}
-                  className={`flex items-center gap-2 px-6 py-2 rounded-xl font-bold text-sm transition-all shadow-lg ${
-                    profile.isFollowing 
-                      ? 'bg-zinc-900 text-zinc-300 border border-zinc-700 hover:border-red-500/50 hover:text-red-400' 
-                      : 'bg-violet-600 hover:bg-violet-700 text-white shadow-violet-900/20'
-                  }`}
-                >
-                  {profile.isFollowing ? <><UserCheck size={18}/> Seguindo</> : <><UserPlus size={18}/> Seguir</>}
-                </button>
+                  <div className="flex gap-3">
+                    {/* BOTÃO DE MENSAGEM NOVO 👇 */}
+                    <button 
+                        onClick={handleMessageClick}
+                        className="flex items-center gap-2 px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-white rounded-xl font-bold text-sm transition-all border border-zinc-700 shadow-lg"
+                    >
+                        <MessageCircle size={18} /> Mensagem
+                    </button>
+
+                    <button 
+                      onClick={onFollowToggle}
+                      className={`flex items-center gap-2 px-6 py-2 rounded-xl font-bold text-sm transition-all shadow-lg ${
+                        profile.isFollowing 
+                          ? 'bg-zinc-900 text-zinc-300 border border-zinc-700 hover:border-red-500/50 hover:text-red-400' 
+                          : 'bg-violet-600 hover:bg-violet-700 text-white shadow-violet-900/20'
+                      }`}
+                    >
+                      {profile.isFollowing ? <><UserCheck size={18}/> Seguindo</> : <><UserPlus size={18}/> Seguir</>}
+                    </button>
+                </div>
               )}
             </div>
           </div>
@@ -156,15 +194,42 @@ export function ProfileHeader({ profile, onFollowToggle }: ProfileHeaderProps) {
 
           {/* 5. STATS */}
           <div className="flex gap-12 py-6 border-t border-zinc-800/50 mt-4">
-            <div className="flex flex-col items-start">
-              <span className="font-bold text-white text-xl">{profile._count.following}</span>
-              <span className="text-[10px] text-zinc-500 uppercase font-bold tracking-widest">Seguindo</span>
-            </div>
-            <div className="flex flex-col items-start">
-              <span className="font-bold text-white text-xl">{profile._count.followedBy}</span>
-              <span className="text-[10px] text-zinc-500 uppercase font-bold tracking-widest">Seguidores</span>
-            </div>
+            <button 
+              onClick={() => setShowFollowingModal(true)}
+              className="flex flex-col items-start hover:opacity-80 transition-opacity cursor-pointer group"
+            >
+              <span className="font-bold text-white text-xl group-hover:text-violet-400 transition-colors">{profile._count.following}</span>
+              <span className="text-[10px] text-zinc-500 uppercase font-bold tracking-widest group-hover:text-zinc-400 transition-colors">Seguindo</span>
+            </button>
+            <button 
+              onClick={() => setShowFollowersModal(true)}
+              className="flex flex-col items-start hover:opacity-80 transition-opacity cursor-pointer group"
+            >
+              <span className="font-bold text-white text-xl group-hover:text-violet-400 transition-colors">{profile._count.followedBy}</span>
+              <span className="text-[10px] text-zinc-500 uppercase font-bold tracking-widest group-hover:text-zinc-400 transition-colors">Seguidores</span>
+            </button>
           </div>
+
+          <FollowersModal 
+            username={profile.username} 
+            type="followers" 
+            isOpen={showFollowersModal} 
+            onClose={() => setShowFollowersModal(false)}
+            onFollowersUpdate={() => {
+              // Recarregar perfil quando muda status de seguir
+              if (onRefresh) onRefresh();
+            }}
+          />
+          <FollowersModal 
+            username={profile.username} 
+            type="following" 
+            isOpen={showFollowingModal} 
+            onClose={() => setShowFollowingModal(false)}
+            onFollowersUpdate={() => {
+              // Recarregar perfil quando muda status de seguir
+              if (onRefresh) onRefresh();
+            }}
+          />
         </div>
       </div>
     </div>

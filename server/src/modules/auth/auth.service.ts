@@ -1,89 +1,149 @@
-import { Injectable, UnauthorizedException, ConflictException } from '@nestjs/common';
+import { 
+  Injectable, 
+  UnauthorizedException, 
+  ConflictException, 
+  NotFoundException, 
+  BadRequestException, 
+  ForbiddenException 
+} from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
-import { Response } from 'express';
-import { CreateUserDto, LoginSessionDto } from './dto/user.dto';
+import type { Request, Response } from 'express';
+import { CreateUserDto, LoginSessionDto, ResetPasswordDto } from './dto/user.dto';
+import { MailService } from '../mail/mail.service';
+import { createHash, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
+
+const DUMMY_BCRYPT_HASH = '$2b$10$CwTycUXWue0Thq9StjUM0uJ8lR4E2xO7Q6k5z8N1jK0p9L3w5Y6eS';
 
 @Injectable()
 export class AuthService {
   constructor(
     private prisma: PrismaService,
     private jwtService: JwtService,
+    private mailService: MailService,
   ) {}
+
+  private hashResetCode(code: string): string {
+    return createHash('sha256').update(code).digest('hex');
+  }
+
+  private safeEqual(a: string, b: string): boolean {
+    const bufA = Buffer.from(a);
+    const bufB = Buffer.from(b);
+    if (bufA.length !== bufB.length) return false;
+    return timingSafeEqual(bufA, bufB);
+  }
 
   // --- CADASTRO ---
   async signUp(dto: CreateUserDto) {
+    const email = dto.email.trim().toLowerCase();
+
     // 1. Verificar se email já existe
     const emailExists = await this.prisma.user.findUnique({
-      where: { email: dto.email },
+      where: { email },
     });
 
     if (emailExists) throw new ConflictException('Email já está em uso.');
 
     // 2. Lógica de Username (Blindagem)
-    let finalUsername = dto.username;
+    let finalUsername = dto.username?.trim().toLowerCase();
 
     if (finalUsername) {
-      // Se o usuário mandou um username, verifica se já existe
       const usernameExists = await this.prisma.user.findUnique({
         where: { username: finalUsername },
       });
       if (usernameExists) throw new ConflictException('Este nome de usuário já está em uso.');
     } else {
-      // Se NÃO mandou, gera um automático (ex: lucas_17327328)
-      // Pega a parte antes do @ e adiciona timestamp para garantir unicidade
-      const emailPrefix = dto.email.split('@')[0];
-      finalUsername = `${emailPrefix}_${Date.now()}`;
+      const emailPrefix = email.split('@')[0].replace(/[^a-zA-Z0-9_.-]/g, '');
+      finalUsername = `${emailPrefix || 'dev'}_${Date.now()}`;
     }
 
     // 3. Hash da senha
     const hashedPassword = await bcrypt.hash(dto.password, 10);
 
-    // 4. Criar usuário
-    await this.prisma.user.create({
-      data: {
-        email: dto.email,
-        name: dto.name,
-        password: hashedPassword,
-        username: finalUsername, 
-        birthDate: new Date(dto.birthDate),
-      },
-    });
+    // 4. Gera Token de Verificação
+    const verificationToken = randomUUID();
 
-    return { message: 'Usuário criado com sucesso!' };
+    // 5. Criar usuário (Não verificado e onboarding em false inicialmente)
+    try {
+      await this.prisma.user.create({
+        data: {
+          email,
+          name: dto.name.trim(),
+          password: hashedPassword,
+          username: finalUsername, 
+          birthDate: new Date(dto.birthDate),
+          isVerified: false, 
+          verificationToken,
+          onboardingCompleted: false,
+          avatarUrl: dto.profilePic || `https://ui-avatars.com/api/?name=${encodeURIComponent(dto.name.trim())}&background=random`,
+        },
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new ConflictException('Email ou nome de usuário já está em uso.');
+      }
+      throw error;
+    }
+
+    // 6. Envia Email (Com tratamento de erro para não travar o cadastro)
+    try {
+      await this.mailService.sendVerificationEmail(email, verificationToken);
+    } catch (error) {
+      console.error("⚠️ Erro ao enviar email de verificação:", error);
+    }
+
+    return { message: 'Cadastro realizado. Verifique seu e-mail!' };
   }
 
   // --- LOGIN ---
   async signIn(dto: LoginSessionDto, res: Response) {
-    // 1. Buscar usuário
+    const login = dto.login.trim().toLowerCase();
+
+    // 1. Buscar usuário por email ou username
     const user = await this.prisma.user.findFirst({
       where: {
         OR: [
-          { email: dto.login },
-          { username: dto.login },
+          { email: { equals: login, mode: 'insensitive' } },
+          { username: { equals: login, mode: 'insensitive' } },
         ],
       },
+      select: {
+          id: true,
+          email: true,
+          name: true,
+          username: true,
+          password: true, 
+          avatarUrl: true,
+          isVerified: true,
+          onboardingCompleted: true,
+      }
     });
 
-    if (!user) throw new UnauthorizedException('Credenciais inválidas');
+    // 2. Validar senha em tempo constante aproximado (evita enumeração por timing)
+    const isPasswordValid = await bcrypt.compare(
+      dto.password,
+      user ? user.password : DUMMY_BCRYPT_HASH,
+    );
+    if (!user || !isPasswordValid) {
+      throw new UnauthorizedException('Credenciais inválidas');
+    }
 
-    // 2. Validar senha
-    const isPasswordValid = await bcrypt.compare(dto.password, user.password);
-    if (!isPasswordValid) throw new UnauthorizedException('Credenciais inválidas');
+    // 3. 🔥 BLOQUEIO DE VERIFICAÇÃO (após validar senha) 🔥
+    if (!user.isVerified) {
+      throw new ForbiddenException('Por favor, verifique seu e-mail antes de entrar.');
+    }
 
-    // 3. Gerar JWT
-    const payload = { sub: user.id, email: user.email };
-    const token = await this.jwtService.signAsync(payload);
+    // 4. Gerar JWT com jti único e TTL alinhado com rememberMe
+    const payload = { sub: user.id, email: user.email, jti: randomUUID() };
+    const expiresIn = dto.rememberMe ? '30d' : '1d';
+    const token = await this.jwtService.signAsync(payload, { expiresIn });
 
-    // 4. SALVAR SESSÃO NO BANCO
-    // Diagrama do fluxo de autenticação:
-    // 
-    
+    // 5. Salvar Sessão
     const expiresAt = new Date();
-
     if (dto.rememberMe) {
-      // 30 dias
       expiresAt.setDate(expiresAt.getDate() + 30);
     } else {
       expiresAt.setDate(expiresAt.getDate() + 1);
@@ -97,23 +157,134 @@ export class AuthService {
       },
     });
 
-    // 5. INJETAR COOKIE
+    // 6. Injetar Cookie
     res.cookie('access_token', token, {
       httpOnly: true,
-      secure: false, // localhost
+      secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',
       expires: expiresAt,
     });
 
-    // 6. Retornar usuário
+    // 7. Retornar Usuário e Token para o Front-end
     return {
+      access_token: token,
       user: {
         id: user.id,
         name: user.name,
         email: user.email,
         username: user.username,
         avatarUrl: user.avatarUrl,
+        onboardingCompleted: user.onboardingCompleted, 
       },
     };
+  }
+
+  // --- LOGOUT ---
+  async signOut(req: Request, res: Response) {
+    const token = req.cookies?.access_token;
+    if (token && typeof token === 'string') {
+      await this.prisma.session.deleteMany({
+        where: { sessionToken: token },
+      });
+    }
+
+    res.clearCookie('access_token', {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+    });
+
+    return { message: 'Logout realizado com sucesso.' };
+  }
+
+  // --- VERIFICAR EMAIL ---
+  async verifyEmail(token: string) {
+    if (!token || typeof token !== 'string' || !token.trim()) {
+      throw new BadRequestException('Token de verificação inválido.');
+    }
+
+    const user = await this.prisma.user.findFirst({
+      where: { verificationToken: token.trim() },
+    });
+
+    if (!user) throw new NotFoundException('Token de verificação inválido ou expirado.');
+
+    await this.prisma.user.update({
+      where: { id: user.id },
+      data: { 
+        isVerified: true, 
+        verificationToken: null,
+      },
+    });
+
+    return { message: 'E-mail verificado com sucesso! Você já pode fazer login.' };
+  }
+
+  // --- RECUPERAÇÃO DE SENHA (Solicitar Código) ---
+  async requestPasswordChange(rawEmail: string) {
+    const email = rawEmail.trim().toLowerCase();
+    const genericResponse = {
+      message: 'Se o e-mail existir, um código de verificação foi enviado.',
+    };
+
+    const user = await this.prisma.user.findUnique({ where: { email } });
+    if (!user) return genericResponse;
+
+    const code = randomInt(100000, 1000000).toString();
+    const expires = new Date();
+    expires.setMinutes(expires.getMinutes() + 15);
+
+    await this.prisma.user.update({
+      where: { id: user.id },
+      data: { 
+        resetCode: this.hashResetCode(code),
+        resetCodeExpires: expires,
+      },
+    });
+
+    try {
+      await this.mailService.sendPasswordResetCode(user.email, code);
+    } catch (error) {
+      console.error("Erro ao enviar código:", error);
+    }
+
+    return genericResponse;
+  }
+
+  // --- RECUPERAÇÃO DE SENHA (Confirmar Troca) ---
+  async confirmPasswordChange(dto: ResetPasswordDto) {
+    const email = dto.email.trim().toLowerCase();
+    const user = await this.prisma.user.findUnique({ where: { email } });
+    
+    if (!user || !user.resetCode || !user.resetCodeExpires) {
+      throw new BadRequestException('Nenhum pedido de troca de senha ativo.');
+    }
+
+    if (new Date() > user.resetCodeExpires) {
+      throw new BadRequestException('Código expirado. Solicite novamente.');
+    }
+
+    const hashedInput = this.hashResetCode(dto.code.trim());
+    if (!this.safeEqual(user.resetCode, hashedInput)) {
+      throw new BadRequestException('Código incorreto.');
+    }
+
+    const hashedPassword = await bcrypt.hash(dto.newPassword, 10);
+
+    await this.prisma.$transaction([
+      this.prisma.user.update({
+        where: { id: user.id },
+        data: { 
+          password: hashedPassword,
+          resetCode: null,
+          resetCodeExpires: null,
+        },
+      }),
+      this.prisma.session.deleteMany({
+        where: { userId: user.id },
+      }),
+    ]);
+
+    return { message: 'Senha alterada com sucesso!' };
   }
 }

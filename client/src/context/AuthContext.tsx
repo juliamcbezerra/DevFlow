@@ -1,32 +1,32 @@
-import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import { createContext, useCallback, useContext, useState, useEffect, useMemo, ReactNode } from 'react';
 import api from '../services/api';
 
-// 1. Atualizei a interface com os novos campos (Banner, Bio, etc)
 export interface User {
   id: string;
   email: string;
   name: string;
   username: string;
   avatarUrl?: string;
-  // Novos campos:
   bannerUrl?: string;
   bio?: string;
   location?: string;
   socialLinks?: any;
   interestTags?: string[];
+  // 💥 CORRIGIDO: Renomeado para consistência com o backend/Onboarding.tsx
+  onboardingCompleted: boolean; 
 }
 
 interface AuthContextData {
   user: User | null;
   isAuthenticated: boolean;
-  signIn: (data: any) => Promise<void>;
+  signIn: (data: any) => Promise<User | void>; 
   signUp: (data: any) => Promise<void>;
-  signOut: () => void;
+  signOut: () => Promise<void>;
   updateUser: (data: Partial<User>) => void;
   loading: boolean;
 }
 
-const AuthContext = createContext<AuthContextData>({} as AuthContextData);
+const AuthContext = createContext<AuthContextData | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -37,63 +37,95 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const storedToken = localStorage.getItem('@DevFlow:token');
 
     if (storedUser && storedToken) {
-      // Restaura o token nas requisições do Axios
-      api.defaults.headers.common['Authorization'] = `Bearer ${storedToken}`;
-      setUser(JSON.parse(storedUser));
+      try {
+        const parsedUser: User = JSON.parse(storedUser);
+        api.defaults.headers.common['Authorization'] = `Bearer ${storedToken}`;
+        setUser(parsedUser);
+      } catch {
+        localStorage.removeItem('@DevFlow:user');
+        localStorage.removeItem('@DevFlow:token');
+      }
     }
     setLoading(false);
   }, []);
 
-  async function signIn(credentials: any) {
-    const response = await api.post('/auth/signin', {
-      login: credentials.login,
-      password: credentials.password,
-    });
-    
-    // O backend retorna { access_token, user }
-    const { user, access_token } = response.data;
+  const signIn = useCallback(async (credentials: any): Promise<User | void> => {
+    try {
+      const response = await api.post('/auth/signin', {
+        login: credentials.login,
+        password: credentials.password,
+        rememberMe: credentials.rememberMe || false,
+      }, {
+        withCredentials: true, 
+      });
 
-    // Salva o Token (Importante para persistência)
-    localStorage.setItem('@DevFlow:token', access_token);
-    api.defaults.headers.common['Authorization'] = `Bearer ${access_token}`;
+      const { user, access_token } = response.data;
+      
+      if (!access_token || !user) {
+        console.error('❌ [Auth] Dados de login incompletos.');
+        return;
+      }
 
-    // Salva o Usuário
-    setUser(user);
-    localStorage.setItem('@DevFlow:user', JSON.stringify(user));
-  }
+      // Salva o Token
+      localStorage.setItem('@DevFlow:token', access_token);
+      api.defaults.headers.common['Authorization'] = `Bearer ${access_token}`;
 
-  async function signUp(credentials: any) {
-    await api.post('/auth/signup', credentials);
-  }
+      // Salva o Usuário
+      setUser(user);
+      localStorage.setItem('@DevFlow:user', JSON.stringify(user));
 
-  function signOut() {
-    setUser(null);
-    localStorage.removeItem('@DevFlow:user');
-    localStorage.removeItem('@DevFlow:token'); // Remove o token
-    delete api.defaults.headers.common['Authorization']; // Limpa o header
-    window.location.href = '/login';
-  }
-
-  // --- NOVA FUNÇÃO: Atualiza o usuário no contexto e no localStorage ---
-  // Isso permite que a Navbar atualize o avatar instantaneamente sem F5
-  const updateUser = (data: Partial<User>) => {
-    if (user) {
-        const updatedUser = { ...user, ...data };
-        setUser(updatedUser);
-        localStorage.setItem('@DevFlow:user', JSON.stringify(updatedUser));
+      window.dispatchEvent(new Event('userLoggedIn'));
+      
+      return user; 
+    } catch (error) {
+      console.error('❌ [Auth] Erro durante o login:', error);
+      throw error; 
     }
-  };
+  }, []);
+
+  const signUp = useCallback(async (credentials: any) => {
+    await api.post('/auth/signup', credentials);
+  }, []);
+
+  const signOut = useCallback(async () => {
+    try {
+      await api.post('/auth/logout');
+    } catch {
+      // prossegue com limpeza local mesmo se a sessão já expirou no servidor
+    } finally {
+      setUser(null);
+      localStorage.removeItem('@DevFlow:user');
+      localStorage.removeItem('@DevFlow:token');
+      delete api.defaults.headers.common['Authorization'];
+      window.dispatchEvent(new Event('userLoggedOut'));
+      window.location.href = '/login';
+    }
+  }, []);
+
+  const updateUser = useCallback((data: Partial<User>) => {
+    setUser((prev) => {
+      if (!prev) return prev;
+      const updatedUser = { ...prev, ...data };
+      localStorage.setItem('@DevFlow:user', JSON.stringify(updatedUser));
+      return updatedUser;
+    });
+  }, []);
+
+  const value = useMemo(
+    () => ({
+      user,
+      isAuthenticated: !!user,
+      signIn,
+      signUp,
+      signOut,
+      updateUser,
+      loading,
+    }),
+    [user, signIn, signUp, signOut, updateUser, loading],
+  );
 
   return (
-    <AuthContext.Provider value={{ 
-        user, 
-        isAuthenticated: !!user, 
-        signIn, 
-        signUp, 
-        signOut, 
-        updateUser,
-        loading 
-    }}>
+    <AuthContext.Provider value={value}>
       {children}
     </AuthContext.Provider>
   );

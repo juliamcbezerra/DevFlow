@@ -1,5 +1,7 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../prisma/prisma.service';
+import { NotificationService } from '../notification/notification.service'; // <--- OBRIGATÓRIO
 import { CreatePostDto } from './dto/create-post.dto';
 import { VoteDto } from './dto/vote.dto';
 import { CreateCommentDto } from './dto/create-comment.dto';
@@ -7,10 +9,28 @@ import { UpdatePostDto } from './dto/update-post.dto';
 
 @Injectable()
 export class SocialService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private notificationService: NotificationService // <--- Já injetado
+  ) {}
 
   // --- POSTS ---
   async createPost(dto: CreatePostDto, userId: string, projectId?: string) {
+    if (projectId) {
+      const project = await this.prisma.project.findUnique({
+        where: { id: projectId },
+        select: { id: true },
+      });
+      if (!project) throw new NotFoundException('Projeto não encontrado.');
+
+      const membership = await this.prisma.member.findUnique({
+        where: { userId_projectId: { userId, projectId } },
+      });
+      if (!membership) {
+        throw new ForbiddenException('Apenas membros podem publicar neste projeto.');
+      }
+    }
+
     const data: any = {
       title: dto.title,
       content: dto.content,
@@ -27,9 +47,17 @@ export class SocialService {
 
   async findAllSmart(userId: string, type: 'foryou' | 'following') {
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
-    if (!user) throw new Error('Usuário não encontrado');
+    if (!user) throw new NotFoundException('Usuário não encontrado');
 
-    let whereClause: any = { deletedAt: null };
+    const visibilityFilter = {
+      OR: [
+        { projectId: null },
+        { project: { isPublic: true } },
+        { project: { members: { some: { userId } } } },
+      ],
+    };
+
+    let whereClause: any = { deletedAt: null, ...visibilityFilter };
 
     if (type === 'following') {
       const following = await this.prisma.follows.findMany({ where: { followerId: userId }, select: { followingId: true } });
@@ -39,8 +67,11 @@ export class SocialService {
       const projectIds = memberships.map(m => m.projectId);
 
       whereClause = {
-        deletedAt: null,
-        OR: [ { authorId: { in: followingIds } }, { projectId: { in: projectIds } } ]
+        AND: [
+          { deletedAt: null },
+          visibilityFilter,
+          { OR: [{ authorId: { in: followingIds } }, { projectId: { in: projectIds } }] },
+        ],
       };
     }
 
@@ -75,6 +106,19 @@ export class SocialService {
   }
 
   async findAllByProject(projectId: string, userId: string) {
+    const project = await this.prisma.project.findUnique({
+      where: { id: projectId },
+      select: { id: true, isPublic: true },
+    });
+    if (!project) throw new NotFoundException('Projeto não encontrado');
+
+    if (!project.isPublic) {
+      const membership = await this.prisma.member.findUnique({
+        where: { userId_projectId: { userId, projectId } },
+      });
+      if (!membership) throw new ForbiddenException('Este projeto é privado.');
+    }
+
     const posts = await this.prisma.post.findMany({
       where: { projectId: projectId, deletedAt: null },
       orderBy: { createdAt: 'desc' },
@@ -95,41 +139,160 @@ export class SocialService {
   }
 
   // --- VOTOS (POST E COMENTÁRIO) ---
-  
-  async toggleVote(userId: string, postId: string, dto: VoteDto) {
-    const existingVote = await this.prisma.vote.findUnique({
-      where: { userId_postId_commentId: { userId, postId, commentId: "" } }, // Ajuste se seu unique key for diferente
-    }).catch(() => null) || await this.prisma.vote.findFirst({ where: { userId, postId } });
 
-    if (existingVote) {
-      if (existingVote.value === dto.value) return this.prisma.vote.delete({ where: { id: existingVote.id } });
-      return this.prisma.vote.update({ where: { id: existingVote.id }, data: { value: dto.value } });
+  async toggleVote(userId: string, postId: string, dto: VoteDto) {
+    const post = await this.prisma.post.findFirst({
+      where: { id: postId, deletedAt: null },
+      select: { id: true, authorId: true, projectId: true, project: { select: { isPublic: true } } },
+    });
+    if (!post) throw new NotFoundException('Post não encontrado');
+
+    if (post.projectId && post.project && !post.project.isPublic) {
+      const membership = await this.prisma.member.findUnique({
+        where: { userId_projectId: { userId, projectId: post.projectId } },
+      });
+      if (!membership) throw new ForbiddenException('Este projeto é privado.');
     }
-    return this.prisma.vote.create({ data: { value: dto.value, userId, postId } });
+
+    let voteAction = 'neutral';
+
+    try {
+      await this.prisma.$transaction(async (tx) => {
+        const existingVote = await tx.vote.findUnique({
+          where: { userId_postId: { userId, postId } },
+        });
+
+        if (existingVote) {
+          if (existingVote.value === dto.value) {
+            await tx.vote.delete({ where: { id: existingVote.id } });
+          } else {
+            await tx.vote.update({ where: { id: existingVote.id }, data: { value: dto.value } });
+            if (dto.value === 1) voteAction = 'upvote';
+          }
+        } else {
+          await tx.vote.create({ data: { value: dto.value, userId, postId } });
+          if (dto.value === 1) voteAction = 'upvote';
+        }
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        return { success: true };
+      }
+      throw error;
+    }
+
+    // --- NOTIFICAÇÃO DE LIKE (UPVOTE) ---
+    if (voteAction === 'upvote' && post.authorId !== userId) {
+      const liker = await this.prisma.user.findUnique({ where: { id: userId }, select: { name: true } });
+      if (liker) {
+        await this.notificationService.createAndSend(
+          post.authorId,
+          `${liker.name} curtiu sua publicação.`,
+          'LIKE',
+          userId,
+        );
+      }
+    }
+
+    return { success: true };
   }
 
   async toggleCommentVote(userId: string, commentId: string, dto: VoteDto) {
-    const existingVote = await this.prisma.vote.findFirst({ where: { userId, commentId } });
-
-    if (existingVote) {
-      if (existingVote.value === dto.value) return this.prisma.vote.delete({ where: { id: existingVote.id } });
-      return this.prisma.vote.update({ where: { id: existingVote.id }, data: { value: dto.value } });
+    const comment = await this.prisma.comment.findUnique({
+      where: { id: commentId },
+      select: {
+        id: true,
+        post: {
+          select: {
+            deletedAt: true,
+            projectId: true,
+            project: { select: { isPublic: true } },
+          },
+        },
+      },
+    });
+    if (!comment || comment.post.deletedAt) {
+      throw new NotFoundException('Comentário não encontrado');
     }
-    return this.prisma.vote.create({ data: { value: dto.value, userId, commentId } });
+
+    if (comment.post.projectId && comment.post.project && !comment.post.project.isPublic) {
+      const membership = await this.prisma.member.findUnique({
+        where: { userId_projectId: { userId, projectId: comment.post.projectId } },
+      });
+      if (!membership) throw new ForbiddenException('Este projeto é privado.');
+    }
+
+    try {
+      return await this.prisma.$transaction(async (tx) => {
+        const existingVote = await tx.vote.findUnique({
+          where: { userId_commentId: { userId, commentId } },
+        });
+
+        if (existingVote) {
+          if (existingVote.value === dto.value) return tx.vote.delete({ where: { id: existingVote.id } });
+          return tx.vote.update({ where: { id: existingVote.id }, data: { value: dto.value } });
+        }
+        return tx.vote.create({ data: { value: dto.value, userId, commentId } });
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        return { success: true };
+      }
+      throw error;
+    }
   }
 
   // --- COMENTÁRIOS ---
 
   async createComment(userId: string, postId: string, dto: CreateCommentDto) {
-    return this.prisma.comment.create({
+    const post = await this.prisma.post.findFirst({
+      where: { id: postId, deletedAt: null },
+      select: {
+        id: true,
+        authorId: true,
+        projectId: true,
+        project: { select: { isPublic: true } },
+      },
+    });
+    if (!post) throw new NotFoundException('Post não encontrado');
+
+    if (post.projectId && post.project && !post.project.isPublic) {
+      const membership = await this.prisma.member.findUnique({
+        where: { userId_projectId: { userId, projectId: post.projectId } },
+      });
+      if (!membership) throw new ForbiddenException('Este projeto é privado.');
+    }
+
+    if (dto.parentId) {
+      const parent = await this.prisma.comment.findUnique({
+        where: { id: dto.parentId },
+        select: { id: true, postId: true },
+      });
+      if (!parent || parent.postId !== postId) {
+        throw new BadRequestException('Comentário pai inválido para este post.');
+      }
+    }
+
+    const comment = await this.prisma.comment.create({
       data: {
         content: dto.content,
         postId,
         authorId: userId,
-        parentId: dto.parentId || undefined, 
+        parentId: dto.parentId || undefined,
       },
-      include: { author: { select: { id: true, name: true, username: true, avatarUrl: true } } }
+      include: { author: { select: { id: true, name: true, username: true, avatarUrl: true } } },
     });
+
+    if (post.authorId !== userId) {
+      await this.notificationService.createAndSend(
+        post.authorId,
+        `${comment.author.name} comentou na sua publicação.`,
+        'COMMENT',
+        userId,
+      );
+    }
+
+    return comment;
   }
 
   async findCommentsByPost(postId: string) {
@@ -138,18 +301,18 @@ export class SocialService {
       orderBy: { createdAt: 'asc' },
       include: {
         author: { select: { id: true, name: true, username: true, avatarUrl: true } },
-        votes: { select: { value: true, userId: true } } // Inclui votos
+        votes: { select: { value: true, userId: true } }
       }
     });
   }
 
-  private buildCommentTree(comments: any[]): any[] {
+  private buildCommentTree(comments: any[], userId?: string): any[] {
     const childrenMap = new Map<string | null, any[]>();
     
-    // Processa scores antes da árvore
     const processedComments = comments.map(c => {
         const score = c.votes.reduce((acc: number, curr: any) => acc + curr.value, 0);
-        return { ...c, score };
+        const userVote = userId ? (c.votes.find((v: any) => v.userId === userId)?.value || 0) : 0;
+        return { ...c, score, userVote };
     });
 
     for (const comment of processedComments) {
@@ -162,37 +325,57 @@ export class SocialService {
       const nodes = (childrenMap.get(parentId) ?? []) as any[];
       return nodes.map((comment) => ({
         id: comment.id,
-        postId: comment.postId, // Garante que o ID do post vá para o front
+        postId: comment.postId, 
         content: comment.content,
         createdAt: comment.createdAt,
         author: comment.author,
         score: comment.score,
-        votes: comment.votes, // Envia lista de votos para front saber se user votou
+        userVote: comment.userVote,
         replies: buildBranch(comment.id)
       }));
     };
     return buildBranch(null);
   }
 
-  async getCommentsTree(postId: string) {
+  async getCommentsTree(postId: string, userId?: string) {
+    const post = await this.prisma.post.findFirst({
+      where: { id: postId, deletedAt: null },
+      select: { id: true, projectId: true, project: { select: { isPublic: true } } },
+    });
+    if (!post) throw new NotFoundException('Post não encontrado');
+
+    if (post.projectId && post.project && !post.project.isPublic) {
+      const membership = userId
+        ? await this.prisma.member.findUnique({ where: { userId_projectId: { userId, projectId: post.projectId } } })
+        : null;
+      if (!membership) throw new ForbiddenException('Este projeto é privado.');
+    }
+
     const comments = await this.findCommentsByPost(postId);
-    return this.buildCommentTree(comments);
+    return this.buildCommentTree(comments, userId);
   }
 
   // --- UTILITÁRIOS ---
 
   async findPostById(postId: string, userId?: string) {
-    const post = await this.prisma.post.findUnique({
-      where: { id: postId },
+    const post = await this.prisma.post.findFirst({
+      where: { id: postId, deletedAt: null },
       include: {
         author: { select: { id: true, name: true, username: true, avatarUrl: true } },
-        project: { select: { id: true, name: true, slug: true } },
+        project: { select: { id: true, name: true, slug: true, isPublic: true } },
         votes: { select: { value: true, userId: true } },
         _count: { select: { comments: true } },
       },
     });
 
     if (!post) throw new NotFoundException('Post não encontrado');
+
+    if (post.project && !post.project.isPublic) {
+      const membership = userId
+        ? await this.prisma.member.findUnique({ where: { userId_projectId: { userId, projectId: post.project.id } } })
+        : null;
+      if (!membership) throw new ForbiddenException('Este projeto é privado.');
+    }
 
     const score = post.votes.reduce((acc, curr) => acc + curr.value, 0);
     const userVote = userId ? (post.votes.find(v => v.userId === userId)?.value || 0) : 0;
@@ -202,16 +385,16 @@ export class SocialService {
   }
 
   async updatePost(userId: string, postId: string, dto: UpdatePostDto) {
-    const post = await this.prisma.post.findUnique({ where: { id: postId } });
-    if (!post) throw new Error('Post não encontrado');
-    if (post.authorId !== userId) throw new Error('Sem permissão');
+    const post = await this.prisma.post.findFirst({ where: { id: postId, deletedAt: null } });
+    if (!post) throw new NotFoundException('Post não encontrado');
+    if (post.authorId !== userId) throw new ForbiddenException('Sem permissão');
     return this.prisma.post.update({ where: { id: postId }, data: { title: dto.title, content: dto.content } });
   }
 
   async removePost(userId: string, postId: string) {
-    const post = await this.prisma.post.findUnique({ where: { id: postId } });
-    if (!post) throw new Error('Post não encontrado');
-    if (post.authorId !== userId) throw new Error('Sem permissão');
+    const post = await this.prisma.post.findFirst({ where: { id: postId, deletedAt: null } });
+    if (!post) throw new NotFoundException('Post não encontrado');
+    if (post.authorId !== userId) throw new ForbiddenException('Sem permissão');
     return this.prisma.post.update({ where: { id: postId }, data: { deletedAt: new Date() } });
   }
 }

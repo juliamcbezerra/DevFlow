@@ -1,17 +1,17 @@
-import { Body, Controller, Get, Param, Patch, Post, Req, UseGuards, NotFoundException, ConflictException, Query } from '@nestjs/common';
+// server/src/modules/user/user.controller.ts (Arquivo completo e corrigido)
+
+import { Body, Controller, Get, Param, Patch, Post, Req, Res, UseGuards, Query } from '@nestjs/common';
+import type { Response } from 'express';
 import { JwtGuard } from '../jwt/jwt.guard'; 
 import { UserService } from './user.service';
 import { UpdateInterestsDto } from './dto/update-interests.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
-import { PrismaService } from '../../prisma/prisma.service'; 
+import { DeleteAccountDto } from './dto/delete-account.dto';
 
 @UseGuards(JwtGuard)
 @Controller('users')
 export class UserController {
-  constructor(
-    private readonly userService: UserService,
-    private readonly prisma: PrismaService 
-  ) {}
+  constructor(private readonly userService: UserService) {}
 
   @Patch('me/interests')
   async updateInterests(@Body() dto: UpdateInterestsDto, @Req() req: any) {
@@ -23,49 +23,42 @@ export class UserController {
     return await this.userService.updateProfile(req.user.id, dto);
   }
 
+  @Patch('me/onboarding')
+  async finishOnboarding(@Body() dto: UpdateProfileDto, @Req() req: any) {
+    return await this.userService.finishOnboarding(req.user.id, dto);
+  }
+
+  @Post('me/delete')
+  async deleteAccount(
+    @Body() dto: DeleteAccountDto,
+    @Req() req: any,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return await this.userService.deleteAccount(req.user.id, dto.password, res);
+  }
+    
   @Get()
-  async findAll(@Req() req: any, @Query('type') type: string) {
-    const listType = type === 'following' ? 'following' : 'foryou';
-    return this.userService.findAllCommunity(req.user.id, listType);
+  async findAll(@Req() req: any, @Query('type') type: 'following' | 'foryou') {
+    return this.userService.findAllCommunity(req.user.id, type || 'foryou');
   }
 
   @Get(':username')
   async getProfile(@Param('username') username: string, @Req() req: any) {
-    const user = await this.userService.findByUsername(username);
-    if (!user) throw new NotFoundException('Usuário não encontrado');
-
-    const isFollowing = await this.prisma.follows.findUnique({
-      where: { followerId_followingId: { followerId: req.user.id, followingId: user.id } }
-    });
-
-    return { ...user, isFollowing: !!isFollowing, isMe: user.id === req.user.id };
+    return this.userService.findByUsername(username, req.user.id);
   }
 
-  // --- CORREÇÃO AQUI NO TOGGLE FOLLOW ---
   @Post(':username/follow')
   async toggleFollow(@Param('username') username: string, @Req() req: any) {
-    const targetUser = await this.prisma.user.findUnique({ where: { username } });
-    if (!targetUser) throw new NotFoundException('Usuário não encontrado');
-    if (targetUser.id === req.user.id) throw new ConflictException("Você não pode seguir a si mesmo.");
+    return this.userService.toggleFollow(req.user.id, username);
+  }
 
-    const existingFollow = await this.prisma.follows.findUnique({
-      where: { followerId_followingId: { followerId: req.user.id, followingId: targetUser.id } }
-    });
+  @Get(':username/followers')
+  async getFollowers(@Param('username') username: string) {
+    return this.userService.getFollowers(username);
+  }
 
-    if (existingFollow) {
-      // CORREÇÃO: Usamos a chave composta para deletar
-      await this.prisma.follows.delete({
-        where: { 
-            followerId_followingId: { 
-                followerId: req.user.id, 
-                followingId: targetUser.id 
-            } 
-        }
-      });
-      return { status: 'unfollowed' };
-    } else {
-      await this.prisma.follows.create({ data: { followerId: req.user.id, followingId: targetUser.id } });
-      return { status: 'followed' };
-    }
+  @Get(':username/following')
+  async getFollowing(@Param('username') username: string) {
+    return this.userService.getFollowing(username);
   }
 }

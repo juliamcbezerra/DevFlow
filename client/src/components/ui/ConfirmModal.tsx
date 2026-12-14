@@ -1,5 +1,6 @@
 import { X, AlertTriangle } from "lucide-react";
 import { useEffect } from "react";
+import React from 'react'; // Importar React é necessário para tipar React.ReactNode
 
 interface ConfirmModalProps {
   isOpen: boolean;
@@ -11,6 +12,9 @@ interface ConfirmModalProps {
   cancelText?: string;
   isDestructive?: boolean; // Se true, o botão fica vermelho
   isLoading?: boolean;
+  
+  // 💡 ADIÇÃO: Nova propriedade para conteúdo customizado
+  customContent?: React.ReactNode; 
 }
 
 export function ConfirmModal({
@@ -22,22 +26,25 @@ export function ConfirmModal({
   confirmText = "Confirmar",
   cancelText = "Cancelar",
   isDestructive = false,
-  isLoading = false
+  isLoading = false,
+  // 💡 ADIÇÃO: Desestruturar a nova propriedade
+  customContent = null, 
 }: ConfirmModalProps) {
   
-  // Fechar ao apertar ESC
+  // Fechar ao apertar ESC (apenas quando aberto)
   useEffect(() => {
+    if (!isOpen) return;
     const handleEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', handleEsc);
     return () => window.removeEventListener('keydown', handleEsc);
-  }, [onClose]);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-9999 flex items-center justify-center p-4">
+    <div role="dialog" aria-modal="true" className="fixed inset-0 z-9999 flex items-center justify-center p-4">
       
       {/* Overlay Escuro com Blur */}
       <div 
@@ -51,6 +58,7 @@ export function ConfirmModal({
         {/* Botão Fechar X */}
         <button 
           onClick={onClose} 
+          aria-label="Fechar"
           className="absolute top-4 right-4 text-zinc-500 hover:text-zinc-300 transition-colors"
         >
           <X size={20} />
@@ -70,6 +78,13 @@ export function ConfirmModal({
           <p className="text-sm text-zinc-400 leading-relaxed mb-6">
             {description}
           </p>
+
+          {/* 💡 ADIÇÃO: Renderizar Conteúdo Customizado (se existir) */}
+          {customContent && (
+            <div className="w-full mb-6 border-t border-zinc-800 pt-6">
+                {customContent}
+            </div>
+          )}
 
           {/* Botões de Ação */}
           <div className="flex gap-3 w-full sm:justify-end">

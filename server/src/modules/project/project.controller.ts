@@ -1,63 +1,78 @@
-import { Controller, Get, Post, Body, Param, Delete, UseGuards, Req, Query, ValidationPipe, NotFoundException, InternalServerErrorException } from '@nestjs/common';
-import { JwtGuard } from '../jwt/jwt.guard';
+import { Controller, Get, Post, Delete, Body, Param, UseGuards, Req, Query, Patch } from '@nestjs/common';
 import { ProjectService } from './project.service';
+import { JwtGuard } from '../jwt/jwt.guard';
 import { CreateProjectDto } from './dto/create-project.dto';
-import { PrismaService } from '../../prisma/prisma.service';
+import { UpdateProjectDto } from './dto/update-project.dto';
+import { AcceptInviteDto, InviteUserDto } from './dto/invite-user.dto';
 
 @UseGuards(JwtGuard)
 @Controller('projects')
 export class ProjectController {
-  constructor(
-    private readonly projectService: ProjectService,
-    private readonly prisma: PrismaService 
-  ) {}
+  constructor(private readonly projectService: ProjectService) {}
 
-  @Post()
-  async create(@Body(ValidationPipe) dto: CreateProjectDto, @Req() req: any) {
+  @Get()
+  findAll(@Req() req: any, @Query('type') type: 'foryou' | 'following') {
+    return this.projectService.findAllSmart(req.user.id, type);
+  }
+
+  @Post('/create')
+  create(@Body() dto: CreateProjectDto, @Req() req: any) {
     return this.projectService.create(req.user.id, dto);
   }
 
-  @Get()
-  async findAll(@Req() req: any, @Query('type') type: string) {
-    try {
-        const listType = type === 'following' ? 'following' : 'foryou';
-        return await this.projectService.findAllDirectory(req.user.id, listType);
-    } catch (error) {
-        console.error("ERRO GET /projects:", error);
-        throw new InternalServerErrorException("Erro ao listar projetos.");
-    }
-  }
-
   @Get('user/:username')
-  async findByUser(@Param('username') username: string) {
-     const user = await this.prisma.user.findUnique({ where: { username } });
-     if (!user) throw new NotFoundException('Usuário não encontrado');
-
-     return this.prisma.project.findMany({
-        where: { ownerId: user.id },
-        include: {
-            _count: { 
-                select: { 
-                    members: true, 
-                    posts: { where: { deletedAt: null } } // Contagem correta
-                } 
-            }
-        }
-     });
+  findByUser(@Param('username') username: string, @Req() req: any) {
+    return this.projectService.findAllByUser(username, req.user.id);
   }
 
   @Get(':id')
-  async findOne(@Param('id') id: string, @Req() req: any) {
+  findOne(@Param('id') id: string, @Req() req: any) {
     return this.projectService.findOne(id, req.user.id);
   }
 
+  // Rotas de Convite
+  @Post(':id/invite')
+  invite(@Param('id') id: string, @Body() body: InviteUserDto, @Req() req: any) {
+    return this.projectService.inviteUser(id, req.user.id, body.username, body.role);
+  }
+
+  @Post(':id/accept-invite')
+  acceptInvite(@Param('id') id: string, @Body() body: AcceptInviteDto, @Req() req: any) {
+    return this.projectService.acceptInvite(req.user.id, id, body.notificationId);
+  }
+
   @Post(':id/join')
-  async join(@Param('id') id: string, @Req() req: any) {
+  join(@Param('id') id: string, @Req() req: any) {
     return this.projectService.joinProject(id, req.user.id);
   }
 
   @Delete(':id/leave')
-  async leave(@Param('id') id: string, @Req() req: any) {
+  leave(@Param('id') id: string, @Req() req: any) {
     return this.projectService.leaveProject(id, req.user.id);
+  }
+
+  @Get(':id/members')
+  getMembers(@Param('id') id: string, @Req() req: any) {
+    return this.projectService.getMembers(id, req.user.id);
+  }
+
+  @Delete(':id/members/:memberId')
+  removeMember(@Param('id') id: string, @Param('memberId') memberId: string, @Req() req: any) {
+    return this.projectService.removeMember(id, req.user.id, memberId);
+  }
+
+  @Delete(':id')
+  delete(@Param('id') id: string, @Req() req: any) {
+    return this.projectService.deleteProject(id, req.user.id);
+  }
+
+  @Get('tags/popular')
+  getTags() {
+    return this.projectService.getPopularTags();
+  }
+
+  @Patch(':id')
+  update(@Param('id') id: string, @Body() dto: UpdateProjectDto, @Req() req: any) {
+    return this.projectService.update(id, req.user.id, dto);
   }
 }

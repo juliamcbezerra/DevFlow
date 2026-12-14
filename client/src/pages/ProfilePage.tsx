@@ -21,6 +21,7 @@ export default function ProfilePage() {
   const [activeTab, setActiveTab] = useState<'posts' | 'projects'>('posts');
 
   useEffect(() => {
+    let cancelled = false;
     async function loadData() {
       if (!username) return;
       setLoading(true);
@@ -31,32 +32,60 @@ export default function ProfilePage() {
             userService.getUserPosts(username),
             userService.getUserProjects(username)
         ]);
+        if (cancelled) return;
 
         setProfile(userData);
         setPosts(userPostsData);
         setUserProjects(userProjectsData); // Salva os projetos
       } catch (error) {
-        console.error("Erro ao carregar perfil", error);
+        if (!cancelled) console.error("Erro ao carregar perfil", error);
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     }
     loadData();
+    return () => {
+      cancelled = true;
+    };
   }, [username]);
 
   const handleFollowToggle = async () => {
     if (!profile) return;
+    const previousFollowing = profile.isFollowing;
+    const previousFollowersCount = profile._count.followedBy;
+
+    setProfile(prev => prev ? ({
+        ...prev,
+        isFollowing: !previousFollowing,
+        _count: {
+            ...prev._count,
+            followedBy: previousFollowing ? previousFollowersCount - 1 : previousFollowersCount + 1
+        }
+    }) : null);
+
     try {
+        await userService.toggleFollow(profile.username);
+    } catch (error) {
+        console.error(error);
         setProfile(prev => prev ? ({
             ...prev,
-            isFollowing: !prev.isFollowing,
+            isFollowing: previousFollowing,
             _count: {
                 ...prev._count,
-                followedBy: prev.isFollowing ? prev._count.followedBy - 1 : prev._count.followedBy + 1
+                followedBy: previousFollowersCount
             }
         }) : null);
-        await userService.toggleFollow(profile.username);
-    } catch (error) { console.error(error); }
+    }
+  };
+
+  const refreshProfile = async () => {
+    if (!username) return;
+    try {
+      const userData = await userService.getByUsername(username);
+      setProfile(userData);
+    } catch (error) {
+      console.error("Erro ao recarregar perfil:", error);
+    }
   };
 
   if (loading) return <AppShell><Sidebar/><div className="flex-1 flex justify-center items-center h-screen"><Loader2 className="animate-spin text-violet-500"/></div></AppShell>;
@@ -78,7 +107,7 @@ export default function ProfilePage() {
 
       <div className="flex-1 min-w-0 pb-20 overflow-y-auto custom-scrollbar">
         
-        <ProfileHeader profile={profile} onFollowToggle={handleFollowToggle} />
+        <ProfileHeader profile={profile} onFollowToggle={handleFollowToggle} onRefresh={refreshProfile} />
 
         <div className="px-4 md:px-10 max-w-4xl">
             
@@ -137,7 +166,7 @@ export default function ProfilePage() {
                             <div className="bg-zinc-900/40 border border-zinc-800 rounded-xl p-5 hover:border-violet-500/50 hover:bg-zinc-900/60 transition-all h-full flex flex-col">
                                 <div className="flex justify-between items-start mb-3">
                                     <div className="w-10 h-10 rounded-lg bg-linear-to-br from-zinc-800 to-zinc-900 border border-zinc-700 flex items-center justify-center text-lg font-bold text-white shadow-inner">
-                                        {proj.avatarUrl ? <img src={proj.avatarUrl} className="w-full h-full object-cover rounded-lg"/> : proj.name[0]}
+                                        {proj.avatarUrl ? <img src={proj.avatarUrl} alt={proj.name} className="w-full h-full object-cover rounded-lg"/> : proj.name[0]}
                                     </div>
                                     <span className="text-zinc-500 text-[10px] uppercase font-bold tracking-wider border border-zinc-800 px-2 py-1 rounded bg-zinc-950">
                                         c/{proj.slug}
