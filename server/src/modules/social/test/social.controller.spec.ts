@@ -2,38 +2,31 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { SocialController } from '../social.controller';
 import { PrismaService } from 'src/prisma/prisma.service';
 import { SocialService } from '../social.service';
-import { FeedService } from '../feed.service';
+import { NotificationService } from '../../notification/notification.service';
 
 describe('SocialController', () => {
   let controller: SocialController;
 
   const prismaMock = {
-    post: {
-      create: jest.fn(),
-      findMany: jest.fn(),
-      findUnique: jest.fn(),
-      update: jest.fn(),
-    },
-    comment: {
-      create: jest.fn(),
-      findMany: jest.fn(),
-    },
-    vote: {
-      findUnique: jest.fn(),
-      create: jest.fn(),
-      update: jest.fn(),
-      delete: jest.fn(),
-    },
-    $queryRawUnsafe: jest.fn(),
+    post: { findMany: jest.fn(), findFirst: jest.fn() },
+    user: { findUnique: jest.fn(), findMany: jest.fn() },
+    follows: { findMany: jest.fn() },
+    project: { findMany: jest.fn() },
+    $queryRaw: jest.fn(),
+  };
+
+  const notificationServiceMock = {
+    createAndSend: jest.fn(),
   };
 
   beforeEach(async () => {
+    jest.clearAllMocks();
     const module: TestingModule = await Test.createTestingModule({
       controllers: [SocialController],
       providers: [
         SocialService,
-        FeedService,
         { provide: PrismaService, useValue: prismaMock },
+        { provide: NotificationService, useValue: notificationServiceMock },
       ],
     }).compile();
 
