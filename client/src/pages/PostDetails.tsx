@@ -5,14 +5,13 @@ import { Sidebar } from "../components/layout/Sidebar";
 import { useAuth } from "../context/AuthContext";
 import { RichTextDisplay } from "../components/feed/RichTextDisplay";
 import { PostOptions } from "../components/feed/PostOptions";
+import { VoteButtons } from "../components/feed/VoteButtons";
 import { CommentTree } from "../components/feed/CommentTree";
 import { CommentForm } from "../components/feed/CommentForm";
+import { Avatar } from "../components/ui/Avatar";
 import { ConfirmModal } from "../components/ui/ConfirmModal"; 
 import api from "../services/api"; 
-import { 
-    Loader2, MessageCircle, ArrowBigUp, ArrowBigDown, 
-    Share2, ChevronLeft
-} from "lucide-react";
+import { Loader2, MessageCircle, Share2, ChevronLeft } from "lucide-react";
 
 export default function PostDetailsPage() {
   const { id } = useParams<{ id: string }>();
@@ -141,17 +140,13 @@ export default function PostDetailsPage() {
             <div className="flex h-full">
                 
                 {/* Coluna Votos */}
-                <div className="w-14 bg-zinc-950/30 flex flex-col items-center py-4 border-r border-zinc-800/50 gap-2 shrink-0 rounded-l-2xl">
-                    <button aria-label="Votar positivamente" onClick={() => votePost(1)} className={`p-1.5 rounded transition-all active:scale-90 ${post.userVote === 1 ? 'text-orange-500 bg-orange-500/10' : 'text-zinc-500 hover:text-orange-500 hover:bg-zinc-800/50'}`}>
-                        <ArrowBigUp size={28} strokeWidth={2} className={post.userVote === 1 ? 'fill-orange-500/20' : ''} />
-                    </button>
-                    <span className={`font-bold text-lg my-1 ${post.userVote !== 0 ? (post.userVote === 1 ? 'text-orange-500' : 'text-violet-500') : 'text-zinc-200'}`}>
-                        {post._count?.votes || 0}
-                    </span>
-                    <button aria-label="Votar negativamente" onClick={() => votePost(-1)} className={`p-1.5 rounded transition-all active:scale-90 ${post.userVote === -1 ? 'text-violet-500 bg-violet-500/10' : 'text-zinc-500 hover:text-violet-500 hover:bg-zinc-800/50'}`}>
-                        <ArrowBigDown size={28} strokeWidth={2} className={post.userVote === -1 ? 'fill-violet-500/20' : ''} />
-                    </button>
-                </div>
+                <VoteButtons
+                  votes={post._count?.votes || 0}
+                  userVote={post.userVote || 0}
+                  onVote={(_e, value) => votePost(value)}
+                  size="md"
+                  className="rounded-l-2xl"
+                />
 
                 {/* Conteúdo Principal */}
                 <div className="flex-1 p-6 sm:p-8 min-w-0">
@@ -159,10 +154,11 @@ export default function PostDetailsPage() {
                     {/* Header */}
                     <div className="flex items-start justify-between mb-6">
                         <div className="flex items-center gap-4">
-                            <img 
-                                src={post.author.avatarUrl || `https://ui-avatars.com/api/?name=${encodeURIComponent(post.author.name)}&background=random`} 
-                                alt={post.author.name}
-                                className="w-10 h-10 rounded-full ring-2 ring-zinc-800 object-cover" 
+                            <Avatar
+                                src={post.author.avatarUrl}
+                                name={post.author.name}
+                                size="md"
+                                className="ring-2 ring-zinc-800"
                             />
                             <div>
                                 <div className="flex items-center gap-2 flex-wrap">
@@ -222,10 +218,12 @@ export default function PostDetailsPage() {
             {/* Input Principal */}
             <div className="mb-8">
                 <div className="flex gap-4 items-start">
-                    <img 
-                        src={user?.avatarUrl || `https://ui-avatars.com/api/?name=${encodeURIComponent(user?.name || 'User')}`} 
+                    <Avatar
+                        src={user?.avatarUrl}
+                        name={user?.name || 'User'}
                         alt={user?.name || 'Avatar'}
-                        className="w-10 h-10 rounded-full object-cover ring-2 ring-zinc-800 shrink-0"
+                        size="md"
+                        className="ring-2 ring-zinc-800"
                     />
                     <CommentForm 
                         postId={post.id} 

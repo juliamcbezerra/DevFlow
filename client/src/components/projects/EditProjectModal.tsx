@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { projectService } from "../../services/projectService";
 import { ImagePickerModal } from "../ui/ImagePickerModal";
 import { ImageInput } from "../ui/ImageInput";
+import { TagSelector } from "../ui/TagSelector";
 import { useImagePicker } from "../../hooks/useImagePicker";
 import { motion, Variants } from "framer-motion";
 
@@ -25,7 +26,6 @@ export function EditProjectModal({ project, onClose, onUpdateSuccess }: EditProj
   
   // Tags
   const [tags, setTags] = useState<string[]>(project.tags || []);
-  const [customTag, setCustomTag] = useState("");
 
   // Image Pickers
   const logoPicker = useImagePicker({
@@ -42,22 +42,6 @@ export function EditProjectModal({ project, onClose, onUpdateSuccess }: EditProj
     "React", "Node.js", "TypeScript", "Python", "DevOps", 
     "UI/UX", "Mobile", "AI", "Open Source", "Game Dev"
   ];
-
-  const toggleTag = (tag: string) => {
-      if (!tag.trim()) return;
-      setTags(prev => {
-          const exists = prev.includes(tag);
-          return exists ? prev.filter(t => t !== tag) : [...prev, tag];
-      });
-  };
-
-  const handleCustomTagKeyDown = (e: React.KeyboardEvent) => {
-      if (e.key === 'Enter') {
-          e.preventDefault(); 
-          toggleTag(customTag);
-          setCustomTag("");
-      }
-  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -224,28 +208,12 @@ export function EditProjectModal({ project, onClose, onUpdateSuccess }: EditProj
             {/* Tags */}
             <div className="space-y-2">
                 <label className="text-xs font-bold text-zinc-500 uppercase">Tags</label>
-                <div className="min-h-[50px] mb-3 p-3 bg-zinc-950/30 border border-zinc-800/50 rounded-xl flex flex-wrap gap-2">
-                    {tags.map(tag => (
-                        <button key={tag} type="button" onClick={() => toggleTag(tag)} className="px-3 py-1 bg-violet-500/20 text-violet-300 border border-violet-500/40 rounded-lg text-xs font-bold flex items-center gap-1 hover:bg-red-500/20 hover:text-red-400 transition-all group">
-                            #{tag} <X size={12}/>
-                        </button>
-                    ))}
-                    <input 
-                        value={customTag}
-                        onChange={(e) => setCustomTag(e.target.value)}
-                        onKeyDown={handleCustomTagKeyDown}
-                        placeholder="Adicionar..." 
-                        className="bg-transparent text-sm text-white focus:outline-none min-w-20 placeholder:text-zinc-600"
-                    />
-                </div>
-                {/* Sugestões */}
-                <div className="flex flex-wrap gap-2">
-                    {suggestedTags.filter(t => !tags.includes(t)).map(tag => (
-                        <button key={tag} type="button" onClick={() => toggleTag(tag)} className="px-2 py-1 rounded-lg text-xs font-bold border border-zinc-800 bg-zinc-900 text-zinc-400 hover:text-white transition-all">
-                            + {tag}
-                        </button>
-                    ))}
-                </div>
+                <TagSelector
+                  tags={tags}
+                  onChange={setTags}
+                  suggestedTags={suggestedTags}
+                  placeholder="Adicionar..."
+                />
             </div>
 
           </form>

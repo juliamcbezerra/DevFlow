@@ -1,22 +1,30 @@
+import { lazy, Suspense } from 'react';
 import { Routes, Route, Navigate, Outlet } from 'react-router-dom';
 
-// Pages - Auth
-import LoginPage from '../pages/Login';
-import SignupPage from '../pages/Signup';
-import VerificationSentPage from '../pages/VerificationSentPage'; 
-import VerifyEmailPage from '../pages/VerifyEmailPage'; 
-import ResetPasswordPage from '../pages/ResetPasswordPage'; 
+// Pages - Auth (code-split)
+const LoginPage = lazy(() => import('../pages/Login'));
+const SignupPage = lazy(() => import('../pages/Signup'));
+const VerificationSentPage = lazy(() => import('../pages/VerificationSentPage'));
+const VerifyEmailPage = lazy(() => import('../pages/VerifyEmailPage'));
+const ResetPasswordPage = lazy(() => import('../pages/ResetPasswordPage'));
 
-// Pages - App
-import FeedPage from '../pages/Feed';
-import ProfilePage from '../pages/ProfilePage';
-import SettingsPage from '../pages/Settings';
-import PostDetailsPage from '../pages/PostDetails';
-import ChatPage from '../pages/ChatPage';
-import SearchPage from '../pages/SearchPage';
-import ProjectPage from '../pages/Project';
-import ProjectsPage from '../pages/Explore';
-import CommunityPage from '../pages/Community';
+// Pages - App (code-split)
+const FeedPage = lazy(() => import('../pages/Feed'));
+const ProfilePage = lazy(() => import('../pages/ProfilePage'));
+const SettingsPage = lazy(() => import('../pages/Settings'));
+const PostDetailsPage = lazy(() => import('../pages/PostDetails'));
+const ChatPage = lazy(() => import('../pages/ChatPage'));
+const SearchPage = lazy(() => import('../pages/SearchPage'));
+const ProjectPage = lazy(() => import('../pages/Project'));
+const ProjectsPage = lazy(() => import('../pages/Explore'));
+const CommunityPage = lazy(() => import('../pages/Community'));
+const NotFoundPage = lazy(() => import('../pages/NotFoundPage'));
+
+const PageLoader = () => (
+  <div className="min-h-screen bg-zinc-950 flex items-center justify-center text-zinc-100">
+    <div className="animate-spin rounded-full h-8 w-8 border-t-2 border-b-2 border-violet-500" />
+  </div>
+);
 
 // Components
 import { Navbar } from '../components/layout/Navbar';
@@ -33,7 +41,8 @@ const PrivateLayout = () => (
 
 export function AppRoutes() {
   return (
-    <Routes>
+    <Suspense fallback={<PageLoader />}>
+      <Routes>
       {/* --- ROTAS PÚBLICAS (Autenticação e Recuperação) --- */}
       <Route path="/login" element={<LoginPage />} />
       <Route path="/register" element={<SignupPage />} />
@@ -82,7 +91,8 @@ export function AppRoutes() {
       </Route>
 
       {/* Rota de Catch-all / 404 */}
-      <Route path="*" element={<Navigate to="/feed" replace />} />
+      <Route path="*" element={<NotFoundPage />} />
     </Routes>
+    </Suspense>
   );
 }

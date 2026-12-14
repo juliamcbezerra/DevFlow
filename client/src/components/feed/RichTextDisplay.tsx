@@ -1,7 +1,66 @@
 import ReactMarkdown, { type Components } from 'react-markdown';
-import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter';
+import SyntaxHighlighter from 'react-syntax-highlighter/dist/esm/prism-light';
 import { vscDarkPlus } from 'react-syntax-highlighter/dist/esm/styles/prism';
 import remarkGfm from 'remark-gfm';
+
+import javascript from 'react-syntax-highlighter/dist/esm/languages/prism/javascript';
+import typescript from 'react-syntax-highlighter/dist/esm/languages/prism/typescript';
+import jsx from 'react-syntax-highlighter/dist/esm/languages/prism/jsx';
+import tsx from 'react-syntax-highlighter/dist/esm/languages/prism/tsx';
+import python from 'react-syntax-highlighter/dist/esm/languages/prism/python';
+import json from 'react-syntax-highlighter/dist/esm/languages/prism/json';
+import bash from 'react-syntax-highlighter/dist/esm/languages/prism/bash';
+import css from 'react-syntax-highlighter/dist/esm/languages/prism/css';
+import sql from 'react-syntax-highlighter/dist/esm/languages/prism/sql';
+import java from 'react-syntax-highlighter/dist/esm/languages/prism/java';
+import csharp from 'react-syntax-highlighter/dist/esm/languages/prism/csharp';
+import go from 'react-syntax-highlighter/dist/esm/languages/prism/go';
+import rust from 'react-syntax-highlighter/dist/esm/languages/prism/rust';
+import yaml from 'react-syntax-highlighter/dist/esm/languages/prism/yaml';
+import docker from 'react-syntax-highlighter/dist/esm/languages/prism/docker';
+import markdown from 'react-syntax-highlighter/dist/esm/languages/prism/markdown';
+import markup from 'react-syntax-highlighter/dist/esm/languages/prism/markup';
+import c from 'react-syntax-highlighter/dist/esm/languages/prism/c';
+import cpp from 'react-syntax-highlighter/dist/esm/languages/prism/cpp';
+import php from 'react-syntax-highlighter/dist/esm/languages/prism/php';
+
+const prismLanguages: Record<string, any> = {
+  javascript,
+  js: javascript,
+  typescript,
+  ts: typescript,
+  jsx,
+  tsx,
+  python,
+  py: python,
+  json,
+  bash,
+  sh: bash,
+  shell: bash,
+  css,
+  sql,
+  java,
+  csharp,
+  cs: csharp,
+  go,
+  rust,
+  yaml,
+  yml: yaml,
+  docker,
+  dockerfile: docker,
+  markdown,
+  md: markdown,
+  markup,
+  html: markup,
+  xml: markup,
+  c,
+  cpp,
+  php,
+};
+
+Object.entries(prismLanguages).forEach(([name, grammar]) => {
+  SyntaxHighlighter.registerLanguage(name, grammar);
+});
 
 interface RichTextDisplayProps {
   content: string;
