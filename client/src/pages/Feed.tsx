@@ -112,9 +112,13 @@ export default function FeedPage() {
     }
   };
 
-  // --- 2. NOVA FUNÇÃO: Remover post da lista visualmente ---
+  // --- 2. FUNÇÕES: Remover/Editar post na lista visualmente ---
   const handleDeletePost = (postId: string) => {
       setPosts(prev => prev.filter(p => p.id !== postId));
+  };
+
+  const handleEditPost = (updated: { id: string; content: string }) => {
+      setPosts(prev => prev.map(p => p.id === updated.id ? { ...p, content: updated.content } : p));
   };
 
   return (
@@ -177,11 +181,13 @@ export default function FeedPage() {
                                       </div>
                                   </div>
 
-                                  {/* --- 3. MENU DE OPÇÕES (DELETE) AQUI --- */}
+                                  {/* --- 3. MENU DE OPÇÕES (EDIT / DELETE) AQUI --- */}
                                   <PostOptions 
                                     postId={post.id} 
-                                    authorId={post.author.id} // Precisa garantir que o backend envie o author.id
+                                    authorId={post.author.id}
+                                    initialContent={post.content}
                                     onDeleteSuccess={handleDeletePost}
+                                    onEditSuccess={handleEditPost}
                                   />
                               </div>
                               

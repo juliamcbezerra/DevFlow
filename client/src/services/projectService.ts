@@ -10,6 +10,7 @@ export interface Project {
   bannerUrl?: string;
   socialLinks?: { github?: string; discord?: string; website?: string };
   tags: string[];
+  isPublic?: boolean;
   owner: { name: string; username: string };
   _count: { members: number; posts: number };
   matchingTags?: number;
@@ -40,6 +41,7 @@ export interface CreateProjectData {
   slug: string;
   description?: string;
   tags?: string[];
+  isPublic?: boolean;
   avatarUrl?: string;
   bannerUrl?: string;
   socialLinks?: {

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { X, Loader2, Mail, ArrowRight } from "lucide-react";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion } from "framer-motion";
+import { toast } from "sonner";
 import api from "../../services/api";
 import { useNavigate } from "react-router-dom";
 
@@ -23,14 +24,19 @@ export function ForgotPasswordModal({ onClose }: ForgotPasswordModalProps) {
         navigate('/reset-password', { state: { email } });
     } catch (error) {
         console.error(error);
-        alert("Erro ao solicitar código. Verifique o e-mail.");
+        toast.error("Erro ao solicitar código. Verifique o e-mail.");
     } finally {
         setLoading(false);
     }
   };
 
   return (
-    <div className="fixed inset-0 z-60 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+    <div
+      className="fixed inset-0 z-60 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="forgot-password-title"
+    >
       <motion.div 
         initial={{ opacity: 0, scale: 0.95 }}
         animate={{ opacity: 1, scale: 1 }}
@@ -41,8 +47,8 @@ export function ForgotPasswordModal({ onClose }: ForgotPasswordModalProps) {
         
         <div className="p-6">
             <div className="flex justify-between items-center mb-6">
-                <h2 className="text-xl font-bold text-white">Recuperar Senha</h2>
-                <button onClick={onClose} className="text-zinc-500 hover:text-white"><X size={24}/></button>
+                <h2 id="forgot-password-title" className="text-xl font-bold text-white">Recuperar Senha</h2>
+                <button type="button" aria-label="Fechar" onClick={onClose} className="text-zinc-500 hover:text-white"><X size={24}/></button>
             </div>
 
             <p className="text-zinc-400 text-sm mb-6">

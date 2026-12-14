@@ -1,9 +1,10 @@
 import { useState, useEffect } from "react";
 import { X, Loader2, Trash2 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
+import { toast } from "sonner";
 import { useAuth } from "../../context/AuthContext";
-import { projectService } from "../../services/projectService";
 import api from "../../services/api";
+import { ConfirmModal } from "../ui/ConfirmModal";
 
 interface Member {
   id: string;
@@ -28,9 +29,11 @@ export function ProjectMembers({ projectId, projectOwnerId, isOpen, onClose, onM
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [removingMemberId, setRemovingMemberId] = useState<string | null>(null);
+  const [memberToRemove, setMemberToRemove] = useState<Member | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
+    let cancelled = false;
     
     async function loadMembers() {
       setLoading(true);
@@ -38,26 +41,35 @@ export function ProjectMembers({ projectId, projectOwnerId, isOpen, onClose, onM
       setError(null);
       try {
         const data = await api.get(`/projects/${projectId}/members`);
-        setMembers(data.data || []);
+        if (!cancelled) setMembers(data.data || []);
       } catch (error: any) {
         console.error('Erro ao carregar membros:', error);
-        setError('Erro ao carregar membros do projeto.');
-        setMembers([]);
+        if (!cancelled) {
+          setError('Erro ao carregar membros do projeto.');
+          setMembers([]);
+        }
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     }
 
     loadMembers();
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen, projectId]);
 
-  const handleRemoveMember = async (memberId: string, memberUsername: string) => {
+  const handleConfirmRemoveMember = async () => {
+    if (!memberToRemove) return;
+    const memberId = memberToRemove.id;
     try {
       setRemovingMemberId(memberId);
       await api.delete(`/projects/${projectId}/members/${memberId}`);
       
       // Remover da lista local
       setMembers(prev => prev.filter(m => m.id !== memberId));
+      setMemberToRemove(null);
+      toast.success(`@${memberToRemove.username} removido do projeto.`);
       
       // Callback para atualizar parent
       if (onMemberRemoved) {
@@ -68,7 +80,7 @@ export function ProjectMembers({ projectId, projectOwnerId, isOpen, onClose, onM
     } catch (error: any) {
       console.error('Erro ao remover membro:', error);
       const errorMsg = error.response?.data?.message || 'Erro ao remover membro';
-      setError(errorMsg);
+      toast.error(errorMsg);
       setRemovingMemberId(null);
     }
   };
@@ -95,13 +107,18 @@ export function ProjectMembers({ projectId, projectOwnerId, isOpen, onClose, onM
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in duration-200">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in duration-200"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="project-members-title"
+    >
       <div className="bg-zinc-900 border border-zinc-800 w-full max-w-md rounded-2xl shadow-2xl animate-in zoom-in-95 flex flex-col max-h-[90vh]">
         
         {/* HEADER */}
         <div className="flex justify-between items-center p-6 border-b border-zinc-800 shrink-0">
-          <h2 className="text-xl font-bold text-white">Membros do Projeto</h2>
-          <button onClick={onClose} className="text-zinc-500 hover:text-white transition-colors">
+          <h2 id="project-members-title" className="text-xl font-bold text-white">Membros do Projeto</h2>
+          <button type="button" aria-label="Fechar" onClick={onClose} className="text-zinc-500 hover:text-white transition-colors">
             <X size={24} />
           </button>
         </div>
@@ -135,7 +152,7 @@ export function ProjectMembers({ projectId, projectOwnerId, isOpen, onClose, onM
                     className="flex items-center gap-3 flex-1 min-w-0 text-left hover:opacity-80 transition-opacity"
                   >
                     <img 
-                      src={member.avatarUrl || `https://ui-avatars.com/api/?name=${member.name}`}
+                      src={member.avatarUrl || `https://ui-avatars.com/api/?name=${encodeURIComponent(member.name)}`}
                       alt={member.name}
                       className="w-10 h-10 rounded-full object-cover shrink-0"
                     />
@@ -152,13 +169,11 @@ export function ProjectMembers({ projectId, projectOwnerId, isOpen, onClose, onM
                   
                   {canRemove(member) && (
                     <button 
-                      onClick={() => {
-                        if (window.confirm(`Remover ${member.name} do projeto?`)) {
-                          handleRemoveMember(member.id, member.username);
-                        }
-                      }}
+                      type="button"
+                      onClick={() => setMemberToRemove(member)}
                       disabled={removingMemberId === member.id}
                       title="Remover membro"
+                      aria-label={`Remover ${member.name}`}
                       className="p-2 text-red-400 hover:bg-red-500/20 rounded-lg transition-colors shrink-0 ml-2 disabled:opacity-50"
                     >
                       {removingMemberId === member.id ? (
@@ -174,6 +189,17 @@ export function ProjectMembers({ projectId, projectOwnerId, isOpen, onClose, onM
           )}
         </div>
       </div>
+
+      <ConfirmModal
+        isOpen={Boolean(memberToRemove)}
+        onClose={() => setMemberToRemove(null)}
+        onConfirm={handleConfirmRemoveMember}
+        title="Remover Membro?"
+        description={`Tem certeza que deseja remover ${memberToRemove?.name} (@${memberToRemove?.username}) do projeto?`}
+        confirmText="Sim, remover"
+        isDestructive={true}
+        isLoading={Boolean(removingMemberId)}
+      />
     </div>
   );
 }

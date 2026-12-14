@@ -2,8 +2,9 @@ import { useState, useEffect, useRef } from "react";
 import { Link, useNavigate, useLocation } from "react-router-dom";
 import { 
     Search, Bell, LogOut, Settings, User, 
-    Code2, Heart, MessageSquare, UserPlus, MessageCircle, X, Check
+    Code2, Heart, MessageSquare, UserPlus, MessageCircle, X, Check, Reply
 } from "lucide-react";
+import { toast } from "sonner";
 import { useAuth } from "../../context/AuthContext";
 import { useSocket } from "../../context/SocketContext";
 import api from "../../services/api";
@@ -22,6 +23,7 @@ export function Navbar() {
   const [notifications, setNotifications] = useState<any[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [hasNewMessages, setHasNewMessages] = useState(false);
+  const [processingInviteId, setProcessingInviteId] = useState<string | null>(null);
   const pathnameRef = useRef(location.pathname);
 
   useEffect(() => {
@@ -102,9 +104,72 @@ export function Navbar() {
   const getNotifIcon = (type: string) => {
       if (type === 'LIKE') return <Heart size={14} className="text-red-500 fill-red-500"/>;
       if (type === 'COMMENT') return <MessageSquare size={14} className="text-blue-500 fill-blue-500"/>;
+      if (type === 'REPLY') return <Reply size={14} className="text-cyan-400"/>;
       if (type === 'FOLLOW') return <UserPlus size={14} className="text-violet-500"/>;
       if (type === 'INVITE') return <Code2 size={14} className="text-green-500"/>;
       return <Bell size={14} className="text-zinc-400"/>;
+  };
+
+  const handleNotificationClick = async (notif: any) => {
+      if (!notif.read) {
+          try {
+              await api.patch(`/notifications/${notif.id}/read`);
+              setNotifications(prev => prev.map(n => n.id === notif.id ? { ...n, read: true } : n));
+              setUnreadCount(prev => Math.max(0, prev - 1));
+          } catch (error) { console.error(error); }
+      }
+
+      let target: string | null = null;
+      if ((notif.type === 'LIKE' || notif.type === 'COMMENT' || notif.type === 'REPLY') && notif.postId) {
+          target = `/post/${notif.postId}`;
+      } else if (notif.type === 'FOLLOW' && notif.triggerUser?.username) {
+          target = `/profile/${notif.triggerUser.username}`;
+      } else if (notif.project?.slug || notif.projectId) {
+          target = `/projects/${notif.project?.slug || notif.projectId}`;
+      }
+
+      if (target) {
+          setIsNotificationsOpen(false);
+          navigate(target);
+      }
+  };
+
+  const handleAcceptInvite = async (e: React.MouseEvent, notif: any) => {
+      e.stopPropagation();
+      const projectRef = notif.projectId || notif.project?.id;
+      if (!projectRef) {
+          toast.error("Projeto do convite não encontrado.");
+          return;
+      }
+
+      setProcessingInviteId(notif.id);
+      try {
+          await api.post(`/projects/${projectRef}/accept-invite`, { notificationId: notif.id });
+          setNotifications(prev => prev.filter(n => n.id !== notif.id));
+          if (!notif.read) setUnreadCount(prev => Math.max(0, prev - 1));
+          toast.success(notif.project?.name ? `Você entrou no projeto ${notif.project.name}!` : "Convite aceito!");
+          setIsNotificationsOpen(false);
+          navigate(`/projects/${notif.project?.slug || projectRef}`);
+      } catch (error: any) {
+          toast.error(error?.response?.data?.message || "Erro ao aceitar convite.");
+      } finally {
+          setProcessingInviteId(null);
+      }
+  };
+
+  const handleDeclineInvite = async (e: React.MouseEvent, notif: any) => {
+      e.stopPropagation();
+      setProcessingInviteId(notif.id);
+      try {
+          await api.delete(`/notifications/${notif.id}`);
+          setNotifications(prev => prev.filter(n => n.id !== notif.id));
+          if (!notif.read) setUnreadCount(prev => Math.max(0, prev - 1));
+          toast.info("Convite recusado.");
+      } catch (error) {
+          toast.error("Erro ao recusar convite.");
+      } finally {
+          setProcessingInviteId(null);
+      }
   };
 
   const handleSearch = (e: React.FormEvent) => {
@@ -196,7 +261,8 @@ export function Navbar() {
                                         initial={{ opacity: 0 }}
                                         animate={{ opacity: 1 }}
                                         key={notif.id} 
-                                        className={`group relative p-3 border-b border-zinc-900 hover:bg-zinc-900 transition-colors flex gap-3 ${!notif.read ? 'bg-zinc-900/50' : ''}`}
+                                        onClick={() => handleNotificationClick(notif)}
+                                        className={`group relative p-3 border-b border-zinc-900 hover:bg-zinc-900 transition-colors flex gap-3 cursor-pointer ${!notif.read ? 'bg-zinc-900/50' : ''}`}
                                     >
                                         <div className="mt-1 p-1.5 rounded-full h-fit bg-zinc-900 border border-zinc-800 shrink-0">
                                             {getNotifIcon(notif.type)}
@@ -206,6 +272,26 @@ export function Navbar() {
                                                 {notif.content}
                                             </p>
                                             <p className="text-[10px] text-zinc-600 mt-1">{new Date(notif.createdAt).toLocaleDateString()}</p>
+                                            {notif.type === 'INVITE' && (notif.projectId || notif.project?.id) && (
+                                                <div className="flex items-center gap-2 mt-2">
+                                                    <button
+                                                        type="button"
+                                                        disabled={processingInviteId === notif.id}
+                                                        onClick={(e) => handleAcceptInvite(e, notif)}
+                                                        className="px-2.5 py-1 text-xs font-bold bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-white rounded-md transition-colors"
+                                                    >
+                                                        Aceitar
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        disabled={processingInviteId === notif.id}
+                                                        onClick={(e) => handleDeclineInvite(e, notif)}
+                                                        className="px-2.5 py-1 text-xs font-medium bg-zinc-800 hover:bg-zinc-700 disabled:opacity-50 text-zinc-300 rounded-md transition-colors"
+                                                    >
+                                                        Recusar
+                                                    </button>
+                                                </div>
+                                            )}
                                         </div>
                                         <div className="absolute right-2 top-2 flex flex-col gap-1 opacity-0 group-hover:opacity-100 transition-opacity bg-zinc-950 border border-zinc-800 rounded-lg p-0.5">
                                             {!notif.read && (

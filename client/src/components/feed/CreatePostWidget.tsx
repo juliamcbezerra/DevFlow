@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useAuth } from "../../context/AuthContext";
 import { postsService, Post } from "../../services/postsService";
-import { Loader2, Send, Image as ImageIcon, Code, Terminal } from "lucide-react";
+import { Loader2, Send, Image as ImageIcon, Code } from "lucide-react";
+import { toast } from "sonner";
 
 interface CreatePostWidgetProps {
   projectId: string; // Obrigatório: só postamos dentro de projetos
@@ -26,7 +27,7 @@ export function CreatePostWidget({ projectId, onPostCreated }: CreatePostWidgetP
       onPostCreated(newPost);
     } catch (error) {
       console.error("Erro ao publicar:", error);
-      alert("Não foi possível enviar seu post.");
+      toast.error("Não foi possível enviar seu post.");
     } finally {
       setIsPublishing(false);
     }
@@ -60,12 +61,14 @@ export function CreatePostWidget({ projectId, onPostCreated }: CreatePostWidgetP
           <div className="flex justify-between mt-3 items-center">
               <div className="flex gap-2 text-zinc-500">
                   <button 
+                    type="button"
                     className="p-2 hover:text-violet-400 hover:bg-violet-500/10 rounded-lg transition-colors" 
                     title="Adicionar Imagem (Em breve)"
                   >
                     <ImageIcon size={20}/>
                   </button>
                   <button 
+                    type="button"
                     onClick={insertCodeBlock}
                     className="p-2 hover:text-blue-400 hover:bg-blue-500/10 rounded-lg transition-colors" 
                     title="Adicionar Código"
@@ -75,6 +78,7 @@ export function CreatePostWidget({ projectId, onPostCreated }: CreatePostWidgetP
               </div>
               
               <button 
+                type="button"
                 onClick={handlePublish}
                 disabled={isPublishing || !content.trim()}
                 className="bg-violet-600 hover:bg-violet-700 disabled:opacity-50 disabled:cursor-not-allowed text-white px-6 py-1.5 rounded-full font-bold text-sm transition-all shadow-lg shadow-violet-600/20 flex items-center gap-2"
