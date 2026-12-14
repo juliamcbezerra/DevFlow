@@ -4,10 +4,13 @@ import {
   IsNotEmpty,
   IsString,
   MinLength,
+  MaxLength,
   IsOptional,
   IsUrl,
   IsDateString, 
   IsBoolean,
+  Matches,
+  Length,
 } from 'class-validator';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'; 
 
@@ -44,6 +47,9 @@ export class CreateUserDto {
   })
   @IsOptional() 
   @IsString()
+  @Matches(/^[a-zA-Z0-9_.-]{3,30}$/, {
+    message: 'Username deve ter entre 3 e 30 caracteres (letras, números, _, . ou -)',
+  })
   username?: string;
 
   @ApiProperty({
@@ -54,6 +60,7 @@ export class CreateUserDto {
   @IsString()
   @IsNotEmpty()
   @MinLength(8, { message: 'A senha deve ter pelo menos 8 caracteres' })
+  @MaxLength(72, { message: 'A senha deve ter no máximo 72 caracteres' })
   password: string;
 
   @ApiPropertyOptional({
@@ -62,7 +69,10 @@ export class CreateUserDto {
   })
   @IsOptional()
   @IsString()
-  @IsUrl({}, { message: 'A foto de perfil deve ser uma URL válida' })
+  @IsUrl(
+    { protocols: ['http', 'https'], require_protocol: true },
+    { message: 'A foto de perfil deve ser uma URL válida' },
+  )
   profilePic?: string;
   
   @ApiProperty({ example: '2000-12-25', description: 'Data de nascimento (YYYY-MM-DD)' })
@@ -92,10 +102,44 @@ export class LoginSessionDto {
   @IsString()
   @IsNotEmpty()
   @MinLength(8, { message: 'A senha possui pelo menos 8 caracteres' })
+  @MaxLength(72, { message: 'A senha deve ter no máximo 72 caracteres' })
   password: string;
 
   @ApiProperty({ description: 'Manter conectado por 30 dias', required: false })
   @IsOptional()
   @IsBoolean()
   rememberMe?: boolean;
+}
+
+export class VerifyEmailDto {
+  @ApiProperty({ description: 'Token de verificação enviado por e-mail' })
+  @IsString()
+  @IsNotEmpty()
+  token: string;
+}
+
+export class ForgotPasswordDto {
+  @ApiProperty({ description: 'E-mail da conta para recuperação', example: 'dev@devflow.com' })
+  @IsEmail()
+  @IsNotEmpty()
+  email: string;
+}
+
+export class ResetPasswordDto {
+  @ApiProperty({ description: 'E-mail da conta', example: 'dev@devflow.com' })
+  @IsEmail()
+  @IsNotEmpty()
+  email: string;
+
+  @ApiProperty({ description: 'Código OTP de 6 dígitos', example: '123456' })
+  @IsString()
+  @Length(6, 6, { message: 'O código deve ter 6 dígitos' })
+  code: string;
+
+  @ApiProperty({ description: 'Nova senha (mínimo 8 caracteres)', minLength: 8 })
+  @IsString()
+  @IsNotEmpty()
+  @MinLength(8, { message: 'A senha deve ter pelo menos 8 caracteres' })
+  @MaxLength(72, { message: 'A senha deve ter no máximo 72 caracteres' })
+  newPassword: string;
 }

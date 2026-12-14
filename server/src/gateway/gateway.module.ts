@@ -2,12 +2,12 @@ import { forwardRef, Module } from '@nestjs/common';
 import { AppGateway } from './app.gateway';
 import { AuthModule } from '../modules/auth/auth.module';
 import { ChatModule } from 'src/modules/chat/chat.module';
-import { JwtModule } from '@nestjs/jwt';
+import { PrismaModule } from 'src/prisma/prisma.module';
 
 @Module({
   imports: [
-    AuthModule, 
-    JwtModule,  
+    PrismaModule,
+    AuthModule,
     forwardRef(() => ChatModule),
   ],
   providers: [AppGateway],
