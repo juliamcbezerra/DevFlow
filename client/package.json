@@ -11,7 +11,7 @@
   "keywords": [],
   "author": "",
   "license": "ISC",
-  "description": "",
+  "description": "Frontend web do DevFlow — rede social e hub colaborativo para desenvolvedores.",
   "dependencies": {
     "@vitejs/plugin-react": "^5.1.0",
     "axios": "^1.13.2",
