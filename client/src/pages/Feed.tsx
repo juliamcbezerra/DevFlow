@@ -17,6 +17,8 @@ export default function FeedPage() {
   const activeTab = searchParams.get('type') || 'foryou';
 
   const [posts, setPosts] = useState<any[]>([]);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [trendingTags, setTrendingTags] = useState<any[]>([]);
   const [suggestions, setSuggestions] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -33,9 +35,13 @@ export default function FeedPage() {
     let cancelled = false;
     async function loadFeed() {
         setIsLoading(true);
+        setNextCursor(null);
         try {
-            const { data } = await api.get(`/social/posts?type=${activeTab}`);
-            if (!cancelled) setPosts(data);
+            const res = await api.get(`/social/posts?type=${activeTab}`);
+            if (!cancelled) {
+              setPosts(res.data);
+              setNextCursor(res.headers['x-next-cursor'] || null);
+            }
         } catch (error) {
             if (!cancelled) console.error(error);
         } finally {
@@ -47,6 +53,24 @@ export default function FeedPage() {
       cancelled = true;
     };
   }, [activeTab]);
+
+  const handleLoadMore = async () => {
+    if (!nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const res = await api.get(`/social/posts?type=${activeTab}&cursor=${encodeURIComponent(nextCursor)}`);
+      setPosts(prev => {
+        const seen = new Set(prev.map(p => p.id));
+        const incoming = (res.data || []).filter((p: any) => !seen.has(p.id));
+        return [...prev, ...incoming];
+      });
+      setNextCursor(res.headers['x-next-cursor'] || null);
+    } catch (error) {
+      console.error(error);
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -156,6 +180,18 @@ export default function FeedPage() {
                         <div className="bg-zinc-900/80 p-4 rounded-full mb-4 ring-1 ring-zinc-800"><Terminal size={32} className="text-zinc-500" /></div>
                         <h3 className="text-zinc-300 font-bold text-lg mb-1">O feed está silencioso...</h3>
                         <p className="text-zinc-500 text-sm max-w-xs">{activeTab === 'following' ? "Você ainda não segue ninguém." : "Entre em comunidades para ver conteúdo!"}</p>
+                    </div>
+                )}
+                {nextCursor && (
+                    <div className="flex justify-center pt-2">
+                      <button
+                        type="button"
+                        onClick={handleLoadMore}
+                        disabled={loadingMore}
+                        className="px-6 py-2.5 rounded-xl bg-zinc-900 hover:bg-zinc-800 disabled:opacity-50 border border-zinc-800 text-sm font-bold text-zinc-200 transition-colors"
+                      >
+                        {loadingMore ? "Carregando..." : "Carregar mais"}
+                      </button>
                     </div>
                 )}
             </div>

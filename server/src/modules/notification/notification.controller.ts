@@ -1,4 +1,5 @@
-import { Controller, Get, Patch, Delete, Param, ParseUUIDPipe, UseGuards, Req } from '@nestjs/common';
+import { Controller, Get, Patch, Delete, Param, ParseUUIDPipe, UseGuards, Req, Query, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import { JwtGuard } from '../jwt/jwt.guard';
 import { NotificationService } from './notification.service';
 
@@ -8,8 +9,15 @@ export class NotificationController {
   constructor(private readonly notificationService: NotificationService) {}
 
   @Get()
-  findAll(@Req() req: any) {
-    return this.notificationService.findAll(req.user.id);
+  async findAll(
+    @Req() req: any,
+    @Query('cursor') cursor?: string,
+    @Query('limit') limit?: string,
+    @Res({ passthrough: true }) res?: Response,
+  ) {
+    const { items, nextCursor } = await this.notificationService.findAll(req.user.id, { cursor, limit });
+    if (nextCursor && res) res.setHeader('X-Next-Cursor', nextCursor);
+    return items;
   }
 
   @Patch('read') // Marca TODAS como lidas

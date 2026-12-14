@@ -42,7 +42,7 @@ export class FeedService {
         ) AS author,
 
         (SELECT COUNT(*)::int FROM "Comment" c WHERE c."postId" = p.id) AS "commentCount",
-        (SELECT COALESCE(SUM(v.value), 0)::int FROM "Vote" v WHERE v."postId" = p.id) AS "voteScore"
+        p."voteScore"
 
       FROM "Post" p
       JOIN "Project" pr ON pr.id = p."projectId"
@@ -102,7 +102,7 @@ export class FeedService {
         ) AS author,
 
         (SELECT COUNT(*)::int FROM "Comment" c WHERE c."postId" = p.id) AS "commentCount",
-        (SELECT COALESCE(SUM(v.value), 0)::int FROM "Vote" v WHERE v."postId" = p.id) AS "voteScore"
+        p."voteScore"
 
       FROM "Post" p
       JOIN "Project" pr ON pr.id = p."projectId"

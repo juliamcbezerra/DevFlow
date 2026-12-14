@@ -188,9 +188,10 @@ model Post {
   updatedAt DateTime  @updatedAt
   deletedAt DateTime? 
 
-  title   String?   
-  content Json      
-  type    PostType  @default(TEXT)
+  title     String?   
+  content   Json      
+  type      PostType  @default(TEXT)
+  voteScore Int       @default(0)
   
   author    User    @relation(fields: [authorId], references: [id], onDelete: Cascade)
   authorId  String
@@ -203,11 +204,13 @@ model Post {
 
   @@index([authorId])
   @@index([projectId])
+  @@index([deletedAt, createdAt])
 }
 
 model Comment {
   id        String   @id @default(uuid())
   content   String
+  voteScore Int      @default(0)
   createdAt DateTime @default(now())
   updatedAt DateTime @default(now()) @updatedAt
   
