@@ -1,7 +1,8 @@
 import {
   Controller, Post, Body, Param, UseGuards, Req, Get,
-  NotFoundException, Patch, Delete, ForbiddenException, Query,
+  Patch, Delete, Query, Res,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { SocialService } from './social.service';
 import { CreatePostDto } from './dto/create-post.dto';
 import { CreateCommentDto } from './dto/create-comment.dto';
@@ -21,9 +22,17 @@ export class SocialController {
   // --- 1. FEED E WIDGETS ---
 
   @Get('posts') 
-  async findAllGlobal(@Req() req: any, @Query('type') type: string) {
+  async findAllGlobal(
+    @Req() req: any,
+    @Query('type') type: string,
+    @Query('cursor') cursor?: string,
+    @Query('limit') limit?: string,
+    @Res({ passthrough: true }) res?: Response,
+  ) {
     const feedType = type === 'following' ? 'following' : 'foryou';
-    return this.socialService.findAllSmart(req.user.id, feedType);
+    const { items, nextCursor } = await this.socialService.findAllSmart(req.user.id, feedType, { cursor, limit });
+    if (nextCursor && res) res.setHeader('X-Next-Cursor', nextCursor);
+    return items;
   }
 
   @Get('tags/trending')
@@ -57,35 +66,16 @@ export class SocialController {
   // --- 2. PERFIL E POSTS ---
 
   @Get('posts/user/:username')
-  async findByUser(@Param('username') username: string, @Req() req: any) {
-    const user = await this.prisma.user.findUnique({ where: { username } });
-    if (!user) throw new NotFoundException('Usuário não encontrado');
-
-    const posts = await this.prisma.post.findMany({
-      where: {
-        authorId: user.id,
-        deletedAt: null,
-        OR: [
-          { projectId: null },
-          { project: { isPublic: true } },
-          { project: { members: { some: { userId: req.user.id } } } },
-        ],
-      },
-      orderBy: { createdAt: 'desc' },
-      include: {
-        author: { select: { id: true, name: true, username: true, avatarUrl: true } },
-        project: { select: { id: true, name: true, slug: true } },
-        votes: { select: { value: true, userId: true } },
-        _count: { select: { comments: true } }
-      }
-    });
-
-    return posts.map(post => {
-        const score = post.votes.reduce((acc, curr) => acc + curr.value, 0);
-        const userVote = post.votes.find(v => v.userId === req.user.id)?.value || 0;
-        const { votes, ...rest } = post;
-        return { ...rest, userVote, _count: { comments: post._count.comments, votes: score } };
-    });
+  async findByUser(
+    @Param('username') username: string,
+    @Req() req: any,
+    @Query('cursor') cursor?: string,
+    @Query('limit') limit?: string,
+    @Res({ passthrough: true }) res?: Response,
+  ) {
+    const { items, nextCursor } = await this.socialService.findByUser(username, req.user.id, { cursor, limit });
+    if (nextCursor && res) res.setHeader('X-Next-Cursor', nextCursor);
+    return items;
   }
 
   @Post('projects/:projectId/posts')
@@ -94,8 +84,16 @@ export class SocialController {
   }
 
   @Get('projects/:projectId/posts')
-  async findAllByProject(@Param('projectId') projectId: string, @Req() req: any) {
-    return this.socialService.findAllByProject(projectId, req.user.id);
+  async findAllByProject(
+    @Param('projectId') projectId: string,
+    @Req() req: any,
+    @Query('cursor') cursor?: string,
+    @Query('limit') limit?: string,
+    @Res({ passthrough: true }) res?: Response,
+  ) {
+    const { items, nextCursor } = await this.socialService.findAllByProject(projectId, req.user.id, { cursor, limit });
+    if (nextCursor && res) res.setHeader('X-Next-Cursor', nextCursor);
+    return items;
   }
 
   // --- 3. INTERAÇÕES (VOTOS E COMENTÁRIOS) ---

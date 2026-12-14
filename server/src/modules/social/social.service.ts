@@ -14,6 +14,10 @@ export class SocialService {
     private notificationService: NotificationService // <--- Já injetado
   ) {}
 
+  private normalizeLimit(limit?: number | string, defaultLimit = 20): number {
+    return Math.min(Math.max(Number(limit) || defaultLimit, 1), 50);
+  }
+
   // --- POSTS ---
   async createPost(dto: CreatePostDto, userId: string, projectId?: string) {
     if (projectId) {
@@ -45,10 +49,15 @@ export class SocialService {
     });
   }
 
-  async findAllSmart(userId: string, type: 'foryou' | 'following') {
+  async findAllSmart(
+    userId: string,
+    type: 'foryou' | 'following',
+    options?: { cursor?: string; limit?: number | string },
+  ) {
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
     if (!user) throw new NotFoundException('Usuário não encontrado');
 
+    const safeLimit = this.normalizeLimit(options?.limit, 20);
     const visibilityFilter = {
       OR: [
         { projectId: null },
@@ -77,19 +86,24 @@ export class SocialService {
 
     const posts = await this.prisma.post.findMany({
       where: whereClause,
-      orderBy: { createdAt: 'desc' },
-      take: 50,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: safeLimit + 1,
+      ...(options?.cursor ? { cursor: { id: options.cursor }, skip: 1 } : {}),
       include: {
         author: { select: { id: true, name: true, username: true, avatarUrl: true } },
         project: { select: { id: true, name: true, slug: true, tags: true } },
-        votes: { select: { value: true, userId: true } },
+        votes: { where: { userId }, select: { value: true }, take: 1 },
         _count: { select: { comments: true } }
       }
     });
 
-    const mappedPosts = posts.map(post => {
-      const score = post.votes.reduce((acc, curr) => acc + curr.value, 0);
-      const userVote = post.votes.find(v => v.userId === userId)?.value || 0;
+    const hasMore = posts.length > safeLimit;
+    const page = hasMore ? posts.slice(0, safeLimit) : posts;
+    const nextCursor = hasMore ? page[page.length - 1].id : null;
+
+    const mappedPosts = page.map(post => {
+      const score = post.voteScore ?? 0;
+      const userVote = post.votes?.[0]?.value || 0;
       let sortScore = score;
       
       if (type === 'foryou' && post.project && post.project.tags) {
@@ -101,11 +115,15 @@ export class SocialService {
       return { ...rest, userVote, _count: { comments: post._count.comments, votes: score }, sortScore };
     });
 
-    if (type === 'foryou') return mappedPosts.sort((a, b) => b.sortScore - a.sortScore);
-    return mappedPosts;
+    const items = type === 'foryou' ? mappedPosts.sort((a, b) => b.sortScore - a.sortScore) : mappedPosts;
+    return { items, nextCursor };
   }
 
-  async findAllByProject(projectId: string, userId: string) {
+  async findAllByProject(
+    projectId: string,
+    userId: string,
+    options?: { cursor?: string; limit?: number | string },
+  ) {
     const project = await this.prisma.project.findUnique({
       where: { id: projectId },
       select: { id: true, isPublic: true },
@@ -119,23 +137,76 @@ export class SocialService {
       if (!membership) throw new ForbiddenException('Este projeto é privado.');
     }
 
+    const safeLimit = this.normalizeLimit(options?.limit, 20);
     const posts = await this.prisma.post.findMany({
       where: { projectId: projectId, deletedAt: null },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: safeLimit + 1,
+      ...(options?.cursor ? { cursor: { id: options.cursor }, skip: 1 } : {}),
       include: {
         author: { select: { id: true, name: true, username: true, avatarUrl: true } },
         project: { select: { id: true, name: true, slug: true } },
-        votes: { select: { value: true, userId: true } },
+        votes: { where: { userId }, select: { value: true }, take: 1 },
         _count: { select: { comments: true } }
       },
     });
 
-    return posts.map(post => {
-        const score = post.votes.reduce((acc, curr) => acc + curr.value, 0);
-        const userVote = post.votes.find(v => v.userId === userId)?.value || 0;
-        const { votes, ...rest } = post;
-        return { ...rest, userVote, _count: { comments: post._count.comments, votes: score } };
+    const hasMore = posts.length > safeLimit;
+    const page = hasMore ? posts.slice(0, safeLimit) : posts;
+    const nextCursor = hasMore ? page[page.length - 1].id : null;
+
+    const items = page.map(post => {
+      const score = post.voteScore ?? 0;
+      const userVote = post.votes?.[0]?.value || 0;
+      const { votes, ...rest } = post;
+      return { ...rest, userVote, _count: { comments: post._count.comments, votes: score } };
     });
+
+    return { items, nextCursor };
+  }
+
+  async findByUser(
+    username: string,
+    currentUserId: string,
+    options?: { cursor?: string; limit?: number | string },
+  ) {
+    const user = await this.prisma.user.findUnique({ where: { username }, select: { id: true } });
+    if (!user) throw new NotFoundException('Usuário não encontrado');
+
+    const safeLimit = this.normalizeLimit(options?.limit, 20);
+    const posts = await this.prisma.post.findMany({
+      where: {
+        authorId: user.id,
+        deletedAt: null,
+        OR: [
+          { projectId: null },
+          { project: { isPublic: true } },
+          { project: { members: { some: { userId: currentUserId } } } },
+        ],
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: safeLimit + 1,
+      ...(options?.cursor ? { cursor: { id: options.cursor }, skip: 1 } : {}),
+      include: {
+        author: { select: { id: true, name: true, username: true, avatarUrl: true } },
+        project: { select: { id: true, name: true, slug: true } },
+        votes: { where: { userId: currentUserId }, select: { value: true }, take: 1 },
+        _count: { select: { comments: true } },
+      },
+    });
+
+    const hasMore = posts.length > safeLimit;
+    const page = hasMore ? posts.slice(0, safeLimit) : posts;
+    const nextCursor = hasMore ? page[page.length - 1].id : null;
+
+    const items = page.map(post => {
+      const score = post.voteScore ?? 0;
+      const userVote = post.votes?.[0]?.value || 0;
+      const { votes, ...rest } = post;
+      return { ...rest, userVote, _count: { comments: post._count.comments, votes: score } };
+    });
+
+    return { items, nextCursor };
   }
 
   // --- VOTOS (POST E COMENTÁRIO) ---
@@ -162,16 +233,28 @@ export class SocialService {
           where: { userId_postId: { userId, postId } },
         });
 
+        let scoreDelta = 0;
+
         if (existingVote) {
           if (existingVote.value === dto.value) {
             await tx.vote.delete({ where: { id: existingVote.id } });
+            scoreDelta = -existingVote.value;
           } else {
             await tx.vote.update({ where: { id: existingVote.id }, data: { value: dto.value } });
+            scoreDelta = dto.value - existingVote.value;
             if (dto.value === 1) voteAction = 'upvote';
           }
         } else {
           await tx.vote.create({ data: { value: dto.value, userId, postId } });
+          scoreDelta = dto.value;
           if (dto.value === 1) voteAction = 'upvote';
+        }
+
+        if (scoreDelta !== 0) {
+          await tx.post.update({
+            where: { id: postId },
+            data: { voteScore: { increment: scoreDelta } },
+          });
         }
       });
     } catch (error) {
@@ -231,11 +314,30 @@ export class SocialService {
           where: { userId_commentId: { userId, commentId } },
         });
 
+        let scoreDelta = 0;
+        let result: unknown;
+
         if (existingVote) {
-          if (existingVote.value === dto.value) return tx.vote.delete({ where: { id: existingVote.id } });
-          return tx.vote.update({ where: { id: existingVote.id }, data: { value: dto.value } });
+          if (existingVote.value === dto.value) {
+            result = await tx.vote.delete({ where: { id: existingVote.id } });
+            scoreDelta = -existingVote.value;
+          } else {
+            result = await tx.vote.update({ where: { id: existingVote.id }, data: { value: dto.value } });
+            scoreDelta = dto.value - existingVote.value;
+          }
+        } else {
+          result = await tx.vote.create({ data: { value: dto.value, userId, commentId } });
+          scoreDelta = dto.value;
         }
-        return tx.vote.create({ data: { value: dto.value, userId, commentId } });
+
+        if (scoreDelta !== 0) {
+          await tx.comment.update({
+            where: { id: commentId },
+            data: { voteScore: { increment: scoreDelta } },
+          });
+        }
+
+        return result;
       });
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
@@ -315,13 +417,13 @@ export class SocialService {
     return comment;
   }
 
-  async findCommentsByPost(postId: string) {
+  async findCommentsByPost(postId: string, userId?: string) {
     return this.prisma.comment.findMany({
       where: { postId },
       orderBy: { createdAt: 'asc' },
       include: {
         author: { select: { id: true, name: true, username: true, avatarUrl: true } },
-        votes: { select: { value: true, userId: true } }
+        votes: userId ? { where: { userId }, select: { value: true }, take: 1 } : false,
       }
     });
   }
@@ -330,8 +432,8 @@ export class SocialService {
     const childrenMap = new Map<string | null, any[]>();
     
     const processedComments = comments.map(c => {
-        const score = c.votes.reduce((acc: number, curr: any) => acc + curr.value, 0);
-        const userVote = userId ? (c.votes.find((v: any) => v.userId === userId)?.value || 0) : 0;
+        const score = c.voteScore ?? 0;
+        const userVote = userId ? (c.votes?.[0]?.value || 0) : 0;
         return { ...c, score, userVote };
     });
 
@@ -371,7 +473,7 @@ export class SocialService {
       if (!membership) throw new ForbiddenException('Este projeto é privado.');
     }
 
-    const comments = await this.findCommentsByPost(postId);
+    const comments = await this.findCommentsByPost(postId, userId);
     return this.buildCommentTree(comments, userId);
   }
 
@@ -383,7 +485,7 @@ export class SocialService {
       include: {
         author: { select: { id: true, name: true, username: true, avatarUrl: true } },
         project: { select: { id: true, name: true, slug: true, isPublic: true } },
-        votes: { select: { value: true, userId: true } },
+        votes: userId ? { where: { userId }, select: { value: true }, take: 1 } : false,
         _count: { select: { comments: true } },
       },
     });
@@ -397,8 +499,8 @@ export class SocialService {
       if (!membership) throw new ForbiddenException('Este projeto é privado.');
     }
 
-    const score = post.votes.reduce((acc, curr) => acc + curr.value, 0);
-    const userVote = userId ? (post.votes.find(v => v.userId === userId)?.value || 0) : 0;
+    const score = post.voteScore ?? 0;
+    const userVote = userId ? (post.votes?.[0]?.value || 0) : 0;
     const { votes, ...rest } = post;
     
     return { ...rest, userVote, _count: { comments: post._count.comments, votes: score } };
