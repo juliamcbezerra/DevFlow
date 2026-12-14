@@ -5,8 +5,7 @@ import { Sidebar } from "../components/layout/Sidebar";
 import { useAuth } from "../context/AuthContext";
 import { projectService } from "../services/projectService";
 import { CreatePostWidget } from "../components/feed/CreatePostWidget"; 
-import { RichTextDisplay } from "../components/feed/RichTextDisplay";
-import { PostOptions } from "../components/feed/PostOptions"; 
+import { PostCard } from "../components/feed/PostCard";
 import { ProjectSidebar } from "../components/projects/ProjectSidebar"; 
 import { EditProjectModal } from "../components/projects/EditProjectModal";
 import { ProjectMembers } from "../components/projects/ProjectMembers";
@@ -15,11 +14,8 @@ import api from "../services/api";
 import { motion, Variants } from "framer-motion";
 import { toast } from "sonner";
 import { 
-    Loader2, MessageCircle, ArrowBigUp, ArrowBigDown, Settings, 
-    Share2, Users, ShieldCheck, Terminal, LogOut, UserPlus, X, Trash2, Lock
+    Loader2, Settings, Users, ShieldCheck, Terminal, LogOut, UserPlus, X, Trash2, Lock
 } from "lucide-react";
-
-const postCardClass = "bg-zinc-900/60 backdrop-blur-md border border-zinc-800/80 rounded-2xl overflow-hidden hover:border-zinc-700/80 transition-all duration-300 shadow-sm hover:shadow-md hover:shadow-violet-900/5";
 
 export default function ProjectPage() {
   const { id } = useParams<{ id: string }>();
@@ -209,10 +205,6 @@ export default function ProjectPage() {
     }
   };
 
-  const formatDate = (dateString: string) => {
-    try { return new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(dateString)); } catch (e) { return ""; }
-  };
-
   if (loading) return <AppShell><Sidebar /><div className="flex-1 flex items-center justify-center h-screen"><Loader2 className="animate-spin text-violet-500"/></div></AppShell>;
   if (!project) return <AppShell><Sidebar /><div className="flex-1 p-10 text-center text-zinc-500">Projeto não encontrado.</div></AppShell>;
 
@@ -367,48 +359,16 @@ export default function ProjectPage() {
             {/* LISTA DE POSTS */}
             <motion.div variants={itemVariants} className="space-y-4">
                 {posts.map((post) => (
-                    <article key={post.id} className={postCardClass}>
-                        <div className="flex h-full">
-                            <div className="w-12 bg-zinc-950/30 flex flex-col items-center py-3 border-r border-zinc-800/50 gap-1 shrink-0">
-                                <button aria-label="Votar positivamente" onClick={(e) => votePost(e, post.id, 1)} className={`p-1 rounded transition-all active:scale-90 ${post.userVote === 1 ? 'text-orange-500 bg-orange-500/10' : 'text-zinc-500 hover:text-orange-500 hover:bg-zinc-800/50'}`}>
-                                    <ArrowBigUp size={24} strokeWidth={2} className={post.userVote === 1 ? 'fill-orange-500/20' : ''} />
-                                </button>
-                                <span className={`font-bold text-sm my-1 ${post.userVote !== 0 ? (post.userVote === 1 ? 'text-orange-500' : 'text-violet-500') : 'text-zinc-200'}`}>{post._count?.votes || 0}</span>
-                                <button aria-label="Votar negativamente" onClick={(e) => votePost(e, post.id, -1)} className={`p-1 rounded transition-all active:scale-90 ${post.userVote === -1 ? 'text-violet-500 bg-violet-500/10' : 'text-zinc-500 hover:text-violet-500 hover:bg-zinc-800/50'}`}>
-                                    <ArrowBigDown size={24} strokeWidth={2} className={post.userVote === -1 ? 'fill-violet-500/20' : ''} />
-                                </button>
-                            </div>
-                            
-                            <div className="flex-1 p-4 cursor-pointer hover:bg-zinc-900/40 transition-colors" onClick={() => navigate(`/post/${post.id}`)}>
-                                <div className="flex items-start justify-between mb-2 text-xs text-zinc-500">
-                                    <div className="flex items-center gap-2">
-                                        <Link to={`/profile/${post.author.username}`} onClick={e => e.stopPropagation()} className="flex items-center gap-2 group">
-                                            <img src={post.author.avatarUrl || `https://ui-avatars.com/api/?name=${encodeURIComponent(post.author.name)}`} alt={post.author.name} className="w-5 h-5 rounded-full bg-zinc-800"/>
-                                            <span className="font-bold text-zinc-300 group-hover:text-white transition-colors">@{post.author.username}</span>
-                                        </Link>
-                                        <span>•</span>
-                                        <span>{formatDate(post.createdAt)}</span>
-                                    </div>
-                                    <PostOptions
-                                        postId={post.id}
-                                        authorId={post.author.id}
-                                        initialContent={post.content}
-                                        onDeleteSuccess={handleDeletePost}
-                                        onEditSuccess={handleEditPost}
-                                    />
-                                </div>
-                                
-                                <div className="mb-3 text-sm relative max-h-[300px] overflow-hidden mask-linear-fade">
-                                    <RichTextDisplay content={post.content} className="line-clamp-6" />
-                                </div>
-                                
-                                <div className="flex gap-4 text-zinc-500 text-xs font-bold pt-1">
-                                    <button className="flex items-center gap-2 hover:bg-zinc-800/50 px-2 py-1 rounded transition-colors"><MessageCircle size={16}/> {post._count?.comments || 0} Comentários</button>
-                                    <button onClick={(e) => handleSharePost(e, post.id)} className="flex items-center gap-2 hover:bg-zinc-800/50 px-2 py-1 rounded transition-colors"><Share2 size={16}/> {copiedPostId === post.id ? "Link copiado!" : "Compartilhar"}</button>
-                                </div>
-                            </div>
-                        </div>
-                    </article>
+                    <PostCard
+                      key={post.id}
+                      post={post}
+                      showProject={false}
+                      copied={copiedPostId === post.id}
+                      onVote={votePost}
+                      onShare={handleSharePost}
+                      onDeleteSuccess={handleDeletePost}
+                      onEditSuccess={handleEditPost}
+                    />
                 ))}
                 
                 {posts.length === 0 && (
