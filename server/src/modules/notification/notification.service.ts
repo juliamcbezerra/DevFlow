@@ -18,7 +18,8 @@ export class NotificationService {
     type: NotificationType,
     triggerUserId?: string,
     projectId?: string,    
-    inviteRole?: Role 
+    inviteRole?: Role,
+    postId?: string,
   ) {
     // 1. Salva no Banco
     const notification = await this.prisma.notification.create({
@@ -29,9 +30,10 @@ export class NotificationService {
         triggerUserId,
         projectId,
         inviteRole,
+        postId,
       },
       include: { 
-          triggerUser: { select: { name: true, avatarUrl: true } },
+          triggerUser: { select: { name: true, avatarUrl: true, username: true } },
           project: { select: { id: true, name: true, slug: true } } 
       }
     });

@@ -230,6 +230,85 @@ describe('SocialService & FeedService', () => {
         expect.stringContaining('comentou'),
         'COMMENT',
         'u1',
+        undefined,
+        undefined,
+        'p1',
+      );
+    });
+
+    it('createComment with parentId should send REPLY notification to parent author and avoid duplicate COMMENT if same author', async () => {
+      prisma.post.findFirst.mockResolvedValue({
+        id: 'p1',
+        authorId: 'u2',
+        projectId: null,
+        project: null,
+      });
+      prisma.comment.findUnique.mockResolvedValue({
+        id: 'parent1',
+        postId: 'p1',
+        authorId: 'u2',
+      });
+      const mockReply = {
+        id: 'c2',
+        content: 'reply',
+        author: { id: 'u1', name: 'User', username: 'user', avatarUrl: null },
+      };
+      prisma.comment.create.mockResolvedValue(mockReply);
+
+      const res = await service.createComment('u1', 'p1', { content: 'reply', parentId: 'parent1' });
+
+      expect(res).toEqual(mockReply);
+      expect(notificationServiceMock.createAndSend).toHaveBeenCalledTimes(1);
+      expect(notificationServiceMock.createAndSend).toHaveBeenCalledWith(
+        'u2',
+        expect.stringContaining('respondeu'),
+        'REPLY',
+        'u1',
+        undefined,
+        undefined,
+        'p1',
+      );
+    });
+
+    it('createComment with parentId from different user should notify both parent author (REPLY) and post author (COMMENT)', async () => {
+      prisma.post.findFirst.mockResolvedValue({
+        id: 'p1',
+        authorId: 'u3',
+        projectId: null,
+        project: null,
+      });
+      prisma.comment.findUnique.mockResolvedValue({
+        id: 'parent1',
+        postId: 'p1',
+        authorId: 'u2',
+      });
+      const mockReply = {
+        id: 'c2',
+        content: 'reply',
+        author: { id: 'u1', name: 'User', username: 'user', avatarUrl: null },
+      };
+      prisma.comment.create.mockResolvedValue(mockReply);
+
+      await service.createComment('u1', 'p1', { content: 'reply', parentId: 'parent1' });
+
+      expect(notificationServiceMock.createAndSend).toHaveBeenCalledTimes(2);
+      expect(notificationServiceMock.createAndSend).toHaveBeenCalledWith(
+        'u2',
+        expect.stringContaining('respondeu'),
+        'REPLY',
+        'u1',
+        undefined,
+        undefined,
+        'p1',
+      );
+      expect(notificationServiceMock.createAndSend).toHaveBeenCalledWith(
+        'u3',
+        expect.stringContaining('comentou'),
+        'COMMENT',
+        'u1',
+        undefined,
+        undefined,
+        'p1',
       );
     });
 

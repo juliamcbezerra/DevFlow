@@ -190,6 +190,9 @@ export class SocialService {
           `${liker.name} curtiu sua publicação.`,
           'LIKE',
           userId,
+          undefined,
+          undefined,
+          postId,
         );
       }
     }
@@ -263,14 +266,16 @@ export class SocialService {
       if (!membership) throw new ForbiddenException('Este projeto é privado.');
     }
 
+    let parentAuthorId: string | null = null;
     if (dto.parentId) {
       const parent = await this.prisma.comment.findUnique({
         where: { id: dto.parentId },
-        select: { id: true, postId: true },
+        select: { id: true, postId: true, authorId: true },
       });
       if (!parent || parent.postId !== postId) {
         throw new BadRequestException('Comentário pai inválido para este post.');
       }
+      parentAuthorId = parent.authorId;
     }
 
     const comment = await this.prisma.comment.create({
@@ -283,12 +288,27 @@ export class SocialService {
       include: { author: { select: { id: true, name: true, username: true, avatarUrl: true } } },
     });
 
-    if (post.authorId !== userId) {
+    if (parentAuthorId && parentAuthorId !== userId) {
+      await this.notificationService.createAndSend(
+        parentAuthorId,
+        `${comment.author.name} respondeu ao seu comentário.`,
+        'REPLY',
+        userId,
+        undefined,
+        undefined,
+        postId,
+      );
+    }
+
+    if (post.authorId !== userId && post.authorId !== parentAuthorId) {
       await this.notificationService.createAndSend(
         post.authorId,
         `${comment.author.name} comentou na sua publicação.`,
         'COMMENT',
         userId,
+        undefined,
+        undefined,
+        postId,
       );
     }
 
