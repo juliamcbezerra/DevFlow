@@ -1,10 +1,42 @@
+import { useState, useEffect } from "react";
 import { useLocation, Link } from "react-router-dom";
-import { MailCheck, ArrowRight } from "lucide-react";
+import { MailCheck, ArrowRight, RefreshCw, Loader2 } from "lucide-react";
 import { motion } from "framer-motion";
+import { toast } from "sonner";
+import api from "../services/api";
 
 export default function VerificationSentPage() {
   const location = useLocation();
-  const email = location.state?.email || "seu e-mail";
+  const stateEmail = typeof location.state?.email === 'string' ? location.state.email : "";
+  const [emailInput, setEmailInput] = useState(stateEmail);
+  const [resending, setResending] = useState(false);
+  const [cooldown, setCooldown] = useState(0);
+
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const timer = setTimeout(() => setCooldown((prev) => prev - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [cooldown]);
+
+  const handleResend = async () => {
+    const targetEmail = (stateEmail || emailInput).trim();
+    if (!targetEmail) {
+      toast.error("Informe seu e-mail para reenviar o link de verificação.");
+      return;
+    }
+
+    setResending(true);
+    try {
+      const { data } = await api.post('/auth/resend-verification', { email: targetEmail });
+      toast.success(data?.message || "Novo link enviado, caso o e-mail ainda não esteja verificado.");
+      setCooldown(60);
+    } catch (err: any) {
+      const msg = err?.response?.data?.message || "Não foi possível reenviar o e-mail.";
+      toast.error(Array.isArray(msg) ? msg[0] : msg);
+    } finally {
+      setResending(false);
+    }
+  };
 
   return (
     <div className="min-h-screen bg-[#020205] text-zinc-100 flex items-center justify-center p-4 relative overflow-hidden">
@@ -27,18 +59,40 @@ export default function VerificationSentPage() {
             
             <div className="bg-zinc-800/50 border border-zinc-700/50 rounded-lg p-4 mb-6">
                 <p className="text-zinc-400 text-sm mb-1">Enviamos um link de confirmação para:</p>
-                <p className="text-white font-mono font-medium truncate">{email}</p>
+                {stateEmail ? (
+                  <p className="text-white font-mono font-medium truncate">{stateEmail}</p>
+                ) : (
+                  <input
+                    type="email"
+                    value={emailInput}
+                    onChange={(e) => setEmailInput(e.target.value)}
+                    placeholder="seu@email.com"
+                    className="mt-2 w-full bg-zinc-950 border border-zinc-700 rounded-lg px-3 py-2 text-sm text-white text-center focus:outline-none focus:border-violet-500"
+                  />
+                )}
             </div>
             
-            <p className="text-sm text-zinc-500 mb-8 leading-relaxed">
-                Para garantir a segurança da sua conta, precisamos que você confirme seu endereço clicando no link enviado.
+            <p className="text-sm text-zinc-500 mb-6 leading-relaxed">
+                Para garantir a segurança da sua conta, precisamos que você confirme seu endereço clicando no link enviado (válido por 24 horas).
                 <br/>
                 <span className="text-xs opacity-70">(Verifique também sua caixa de spam)</span>
             </p>
 
-            <Link to="/login" className="flex items-center justify-center gap-2 w-full bg-violet-600 hover:bg-violet-700 text-white font-bold py-3 rounded-xl transition-all shadow-lg shadow-violet-900/20 hover:scale-[1.02]">
-                Voltar para o Login <ArrowRight size={18}/>
-            </Link>
+            <div className="space-y-3">
+              <button
+                type="button"
+                onClick={handleResend}
+                disabled={resending || cooldown > 0}
+                className="flex items-center justify-center gap-2 w-full bg-zinc-800 hover:bg-zinc-700 disabled:opacity-50 text-zinc-200 font-bold py-2.5 rounded-xl transition-colors text-sm border border-zinc-700"
+              >
+                {resending ? <Loader2 size={16} className="animate-spin" /> : <RefreshCw size={16} />}
+                {cooldown > 0 ? `Reenviar em ${cooldown}s` : "Reenviar e-mail de verificação"}
+              </button>
+
+              <Link to="/login" className="flex items-center justify-center gap-2 w-full bg-violet-600 hover:bg-violet-700 text-white font-bold py-3 rounded-xl transition-all shadow-lg shadow-violet-900/20 hover:scale-[1.02]">
+                  Voltar para o Login <ArrowRight size={18}/>
+              </Link>
+            </div>
         </motion.div>
     </div>
   );

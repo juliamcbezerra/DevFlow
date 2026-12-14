@@ -20,14 +20,16 @@ api.interceptors.response.use(
   (response) => response,
   (error) => {
     if (error.response && error.response.status === 401) {
-      localStorage.removeItem('@DevFlow:token');
-      localStorage.removeItem('@DevFlow:user');
-      delete api.defaults.headers.common['Authorization'];
-      window.dispatchEvent(new Event('userLoggedOut'));
+      const requestUrl = error.config?.url || '';
+      const isAuthMe = requestUrl.includes('/auth/me');
 
-      const isPublicRoute = PUBLIC_PATHS.includes(window.location.pathname);
-      if (!isPublicRoute) {
-        window.location.href = '/login';
+      if (!isAuthMe) {
+        window.dispatchEvent(new Event('userLoggedOut'));
+
+        const isPublicRoute = PUBLIC_PATHS.includes(window.location.pathname);
+        if (!isPublicRoute) {
+          window.location.href = '/login';
+        }
       }
     }
     return Promise.reject(error);

@@ -10,9 +10,10 @@ import { ImagePickerModal } from "../components/ui/ImagePickerModal";
 import { ImageInput } from "../components/ui/ImageInput";
 import { useImagePicker } from "../hooks/useImagePicker";
 import { 
-    User, Shield, Trash2, Save, Loader2, 
+    User, Shield, Trash2, Save, Loader2, LogOut,
     MapPin, Globe, Github, Linkedin, Instagram, KeyRound, Mail, Hash, X, Moon, Sun, Monitor, CheckCircle
 } from "lucide-react";
+import { toast } from "sonner";
 
 // --- Componente Auxiliar: InputGroup (Mantido) ---
 const InputGroup = ({ label, icon: Icon, value, onChange, placeholder, type = "text" }: {
@@ -40,7 +41,7 @@ const InputGroup = ({ label, icon: Icon, value, onChange, placeholder, type = "t
 );
 
 export default function SettingsPage() {
-    const { user, signOut, updateUser } = useAuth();
+    const { user, signOut, signOutAll, updateUser } = useAuth();
     const navigate = useNavigate();
     
     const [loading, setLoading] = useState(false);
@@ -95,6 +96,8 @@ export default function SettingsPage() {
     const [showDeleteModal, setShowDeleteModal] = useState(false);
     const [deletePassword, setDeletePassword] = useState("");
     const [deleteError, setDeleteError] = useState<string | null>(null);
+    const [showLogoutAllModal, setShowLogoutAllModal] = useState(false);
+    const [loggingOutAll, setLoggingOutAll] = useState(false);
     const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
     // Função auxiliar para fechar e limpar o modal de exclusão
@@ -228,6 +231,20 @@ export default function SettingsPage() {
     const handleConfirmDelete = async () => {
         setShowDeleteSuccessModal(false);
         await signOut();
+    };
+
+    const handleConfirmLogoutAll = async () => {
+        setLoggingOutAll(true);
+        try {
+            await signOutAll();
+            toast.success("Todas as sessões foram encerradas.");
+        } catch (error: any) {
+            const msg = error?.response?.data?.message || "Erro ao encerrar sessões.";
+            toast.error(Array.isArray(msg) ? msg[0] : msg);
+            setShowLogoutAllModal(false);
+        } finally {
+            setLoggingOutAll(false);
+        }
     };
 
     return (
@@ -463,6 +480,20 @@ export default function SettingsPage() {
                                     </div>
                                 </div>
                             )}
+
+                            <div className="border-t border-zinc-800/60 mt-6 pt-6">
+                                <h3 className="text-sm font-bold text-white mb-1">Sessões Ativas</h3>
+                                <p className="text-xs text-zinc-400 mb-4 leading-relaxed">
+                                    Desconecte todos os navegadores e dispositivos conectados à sua conta.
+                                </p>
+                                <button
+                                    type="button"
+                                    onClick={() => setShowLogoutAllModal(true)}
+                                    className="w-full bg-zinc-800 hover:bg-zinc-700 text-zinc-200 py-2.5 rounded-xl font-bold text-xs transition-colors border border-zinc-700 flex items-center justify-center gap-2"
+                                >
+                                    <LogOut size={14} /> Encerrar todas as sessões
+                                </button>
+                            </div>
                         </section>
 
                         {/* CARD: ZONA DE PERIGO */}
@@ -562,6 +593,18 @@ export default function SettingsPage() {
                             <Trash2 size={48} className="text-red-500"/>
                         </div>
                     }
+                />
+
+                {/* 5. MODAL DE ENCERRAR TODAS AS SESSÕES */}
+                <ConfirmModal
+                    isOpen={showLogoutAllModal}
+                    onClose={() => !loggingOutAll && setShowLogoutAllModal(false)}
+                    onConfirm={handleConfirmLogoutAll}
+                    title="Encerrar todas as sessões?"
+                    description="Isso desconectará você deste navegador e de todos os outros dispositivos em que estiver logado."
+                    confirmText="Encerrar sessões"
+                    isDestructive={true}
+                    isLoading={loggingOutAll}
                 />
             </div>
         </AppShell>

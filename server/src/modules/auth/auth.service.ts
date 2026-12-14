@@ -16,6 +16,7 @@ import { MailService } from '../mail/mail.service';
 import { createHash, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 
 const DUMMY_BCRYPT_HASH = '$2b$10$CwTycUXWue0Thq9StjUM0uJ8lR4E2xO7Q6k5z8N1jK0p9L3w5Y6eS';
+const VERIFICATION_TOKEN_TTL_MS = 24 * 60 * 60 * 1000;
 
 @Injectable()
 export class AuthService {
@@ -24,6 +25,15 @@ export class AuthService {
     private jwtService: JwtService,
     private mailService: MailService,
   ) {}
+
+  private getCookieOptions() {
+    return {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax' as const,
+      path: '/',
+    };
+  }
 
   private hashResetCode(code: string): string {
     return createHash('sha256').update(code).digest('hex');
@@ -63,8 +73,9 @@ export class AuthService {
     // 3. Hash da senha
     const hashedPassword = await bcrypt.hash(dto.password, 10);
 
-    // 4. Gera Token de Verificação
+    // 4. Gera Token de Verificação com expiração (24h)
     const verificationToken = randomUUID();
+    const verificationTokenExpires = new Date(Date.now() + VERIFICATION_TOKEN_TTL_MS);
 
     // 5. Criar usuário (Não verificado e onboarding em false inicialmente)
     try {
@@ -77,6 +88,7 @@ export class AuthService {
           birthDate: new Date(dto.birthDate),
           isVerified: false, 
           verificationToken,
+          verificationTokenExpires,
           onboardingCompleted: false,
           avatarUrl: dto.profilePic || `https://ui-avatars.com/api/?name=${encodeURIComponent(dto.name.trim())}&background=random`,
         },
@@ -117,6 +129,11 @@ export class AuthService {
           username: true,
           password: true, 
           avatarUrl: true,
+          bannerUrl: true,
+          bio: true,
+          location: true,
+          socialLinks: true,
+          interestTags: true,
           isVerified: true,
           onboardingCompleted: true,
       }
@@ -159,24 +176,54 @@ export class AuthService {
 
     // 6. Injetar Cookie
     res.cookie('access_token', token, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
+      ...this.getCookieOptions(),
       expires: expiresAt,
     });
 
-    // 7. Retornar Usuário e Token para o Front-end
+    // 7. Retornar apenas dados seguros do Usuário (JWT trafega exclusivamente no cookie HttpOnly)
     return {
-      access_token: token,
       user: {
         id: user.id,
         name: user.name,
         email: user.email,
         username: user.username,
         avatarUrl: user.avatarUrl,
+        bannerUrl: user.bannerUrl,
+        bio: user.bio,
+        location: user.location,
+        socialLinks: user.socialLinks,
+        interestTags: user.interestTags,
         onboardingCompleted: user.onboardingCompleted, 
       },
     };
+  }
+
+  // --- SESSÃO ATUAL (/auth/me) ---
+  async getMe(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        username: true,
+        avatarUrl: true,
+        bannerUrl: true,
+        bio: true,
+        location: true,
+        socialLinks: true,
+        interestTags: true,
+        onboardingCompleted: true,
+        isVerified: true,
+      },
+    });
+
+    if (!user || !user.isVerified) {
+      throw new UnauthorizedException('Usuário não autenticado.');
+    }
+
+    const { isVerified: _isVerified, ...safeUser } = user;
+    return safeUser;
   }
 
   // --- LOGOUT ---
@@ -188,13 +235,20 @@ export class AuthService {
       });
     }
 
-    res.clearCookie('access_token', {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'lax',
-    });
+    res.clearCookie('access_token', this.getCookieOptions());
 
     return { message: 'Logout realizado com sucesso.' };
+  }
+
+  // --- LOGOUT DE TODOS OS DISPOSITIVOS ---
+  async signOutAll(userId: string, res: Response) {
+    await this.prisma.session.deleteMany({
+      where: { userId },
+    });
+
+    res.clearCookie('access_token', this.getCookieOptions());
+
+    return { message: 'Todas as sessões foram encerradas com sucesso.' };
   }
 
   // --- VERIFICAR EMAIL ---
@@ -209,15 +263,63 @@ export class AuthService {
 
     if (!user) throw new NotFoundException('Token de verificação inválido ou expirado.');
 
+    if (user.verificationTokenExpires && new Date() > user.verificationTokenExpires) {
+      await this.prisma.user.update({
+        where: { id: user.id },
+        data: {
+          verificationToken: null,
+          verificationTokenExpires: null,
+        },
+      });
+      throw new BadRequestException('Token de verificação expirado. Solicite um novo link.');
+    }
+
     await this.prisma.user.update({
       where: { id: user.id },
       data: { 
         isVerified: true, 
         verificationToken: null,
+        verificationTokenExpires: null,
       },
     });
 
     return { message: 'E-mail verificado com sucesso! Você já pode fazer login.' };
+  }
+
+  // --- REENVIAR VERIFICAÇÃO DE E-MAIL ---
+  async resendVerificationEmail(rawEmail: string) {
+    const email = rawEmail.trim().toLowerCase();
+    const genericResponse = {
+      message: 'Se o e-mail existir e ainda não estiver verificado, um novo link de confirmação foi enviado.',
+    };
+
+    const user = await this.prisma.user.findUnique({
+      where: { email },
+      select: { id: true, email: true, isVerified: true },
+    });
+
+    if (!user || user.isVerified) {
+      return genericResponse;
+    }
+
+    const verificationToken = randomUUID();
+    const verificationTokenExpires = new Date(Date.now() + VERIFICATION_TOKEN_TTL_MS);
+
+    await this.prisma.user.update({
+      where: { id: user.id },
+      data: {
+        verificationToken,
+        verificationTokenExpires,
+      },
+    });
+
+    try {
+      await this.mailService.sendVerificationEmail(user.email, verificationToken);
+    } catch (error) {
+      console.error('⚠️ Erro ao reenviar email de verificação:', error);
+    }
+
+    return genericResponse;
   }
 
   // --- RECUPERAÇÃO DE SENHA (Solicitar Código) ---

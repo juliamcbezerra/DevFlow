@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { toast } from 'sonner';
+import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { LoginForm, FormDataLogin } from '../components/auth/login-form/LoginForm';
 import { ForgotPasswordModal } from '../components/modals/ForgotPasswordModal';
@@ -13,10 +15,14 @@ export default function LoginPage() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [showForgotModal, setShowForgotModal] = useState(false);
+  const [needsVerification, setNeedsVerification] = useState(false);
+  const [resendEmail, setResendEmail] = useState('');
+  const [resending, setResending] = useState(false);
 
   const handleLogin = async (dados: FormDataLogin) => {
     try {
       setError('');
+      setNeedsVerification(false);
       setLoading(true);
       
       // Recebe o objeto do usuário com a flag hasCompletedOnboarding
@@ -42,8 +48,31 @@ export default function LoginPage() {
       const backendMessage = err.response?.data?.message;
       const displayMessage = Array.isArray(backendMessage) ? backendMessage[0] : backendMessage || 'Falha no login. Credenciais incorretas?';
       setError(displayMessage);
+      if (err.response?.status === 403) {
+        setNeedsVerification(true);
+        setResendEmail(dados.login.includes('@') ? dados.login : '');
+      }
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleResendVerification = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resendEmail.trim()) {
+      toast.error('Informe seu e-mail para reenviar a verificação.');
+      return;
+    }
+    setResending(true);
+    try {
+      const { data } = await api.post('/auth/resend-verification', { email: resendEmail.trim() });
+      toast.success(data?.message || 'Link de verificação reenviado!');
+      setNeedsVerification(false);
+    } catch (err: any) {
+      const msg = err?.response?.data?.message || 'Erro ao reenviar verificação.';
+      toast.error(Array.isArray(msg) ? msg[0] : msg);
+    } finally {
+      setResending(false);
     }
   };
     
@@ -137,6 +166,31 @@ export default function LoginPage() {
             error={error} 
             onForgotPasswordClick={handleForgotPasswordClick}
           />
+
+          {needsVerification && (
+            <form onSubmit={handleResendVerification} className="mt-4 p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 space-y-2.5">
+              <p className="text-xs text-amber-200 font-medium">
+                Sua conta ainda não foi verificada. Reenvie o link de confirmação para o seu e-mail:
+              </p>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="email"
+                  required
+                  value={resendEmail}
+                  onChange={(e) => setResendEmail(e.target.value)}
+                  placeholder="seu@email.com"
+                  className="flex-1 bg-zinc-950 border border-zinc-800 rounded-lg px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-500"
+                />
+                <button
+                  type="submit"
+                  disabled={resending}
+                  className="px-3 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-zinc-950 font-bold text-xs transition-colors shrink-0"
+                >
+                  {resending ? 'Enviando...' : 'Reenviar e-mail de verificação'}
+                </button>
+              </div>
+            </form>
+          )}
 
           <div className="mt-8 pt-6 border-t border-white/5 text-center">
             <p className="text-sm text-zinc-500">
