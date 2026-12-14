@@ -13,9 +13,27 @@ interface ProfileHeaderProps {
 // Helper Component para renderizar ícones sociais bonitos
 function SocialIconLink({ type, url }: { type: string, url?: string }) {
     if (!url || url.trim() === "") return null;
-    
-    // Garante que o link tenha https se não tiver
-    const href = url.startsWith('http') ? url : `https://${url}`;
+
+    const clean = url.trim();
+    let candidate: string;
+    if (clean.includes('://')) {
+      candidate = clean;
+    } else if (type === 'github' && !clean.includes('.')) {
+      candidate = `https://github.com/${clean.replace(/^@/, '')}`;
+    } else if (type === 'instagram' && !clean.includes('.')) {
+      candidate = `https://instagram.com/${clean.replace(/^@/, '')}`;
+    } else {
+      candidate = `https://${clean}`;
+    }
+
+    let href: string;
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+      href = parsed.toString();
+    } catch {
+      return null;
+    }
     
     // Configurações visuais por rede
     let Icon = LinkIcon;

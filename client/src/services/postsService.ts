@@ -39,15 +39,13 @@ export interface Comment {
 export const postsService = {
   // 1. Listar (Feed ou Projeto)
   getAll: async (type: string = 'foryou') => {
-    const { data } = await api.get<Post[]>(`/social/posts?type=${type}`);
+    const { data } = await api.get<Post[]>('/social/posts', { params: { type } });
     return data;
   },
 
-  // 2. Criar Post (CORRIGIDO AQUI)
-  // Agora aceita projectId como segundo argumento opcional
-  create: async (content: string, projectId?: string) => {
-    const url = projectId ? `/social/projects/${projectId}/posts` : '/social/posts'; 
-    const { data } = await api.post<Post>(url, { content });
+  // 2. Criar Post (sempre vinculado a um projeto)
+  create: async (content: string, projectId: string) => {
+    const { data } = await api.post<Post>(`/social/projects/${projectId}/posts`, { content });
     return data;
   },
 

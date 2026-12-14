@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useSearchParams, useNavigate, Link } from "react-router-dom";
 import { AppShell } from "../components/layout/AppShell";
 import { Sidebar } from "../components/layout/Sidebar";
@@ -23,35 +23,70 @@ export default function FeedPage() {
   const [trendingTags, setTrendingTags] = useState<any[]>([]);
   const [suggestions, setSuggestions] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [copiedPostId, setCopiedPostId] = useState<string | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  // ... (useEffects de loadFeed e widgets mantidos iguais) ...
   useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
     async function loadFeed() {
         setIsLoading(true);
         try {
             const { data } = await api.get(`/social/posts?type=${activeTab}`);
-            setPosts(data);
-        } catch (error) { console.error(error); } finally { setIsLoading(false); }
+            if (!cancelled) setPosts(data);
+        } catch (error) {
+            if (!cancelled) console.error(error);
+        } finally {
+            if (!cancelled) setIsLoading(false);
+        }
     }
     loadFeed();
+    return () => {
+      cancelled = true;
+    };
   }, [activeTab]);
 
   useEffect(() => {
-    api.get('/social/tags/trending').then(res => setTrendingTags(res.data)).catch(() => {});
-    api.get('/social/users/suggestions').then(res => setSuggestions(res.data)).catch(() => {});
+    let cancelled = false;
+    api.get('/social/tags/trending').then(res => { if (!cancelled) setTrendingTags(res.data); }).catch(() => {});
+    api.get('/social/users/suggestions').then(res => { if (!cancelled) setSuggestions(res.data); }).catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // ... (funções votePost e handleFollow mantidas iguais) ...
   const votePost = async (e: React.MouseEvent, postId: string, intent: number) => {
-      e.stopPropagation(); 
+      e.stopPropagation();
+      const target = posts.find(p => p.id === postId);
+      if (!target) return;
+
+      const previousUserVote = target.userVote || 0;
+      const previousVotes = target._count?.votes || 0;
+
       setPosts(prev => prev.map(p => {
          if (p.id !== postId) return p;
          const currentVote = p.userVote || 0;
-         let newVote = currentVote === intent ? 0 : intent;
-         let scoreDelta = currentVote === intent ? -intent : (currentVote === 0 ? intent : intent * 2);
+         const newVote = currentVote === intent ? 0 : intent;
+         const scoreDelta = currentVote === intent ? -intent : (currentVote === 0 ? intent : intent * 2);
          return { ...p, userVote: newVote, _count: { ...p._count, votes: p._count.votes + scoreDelta } };
       }));
-      await api.post('/social/vote', { postId, value: intent });
+
+      try {
+        await api.post('/social/vote', { postId, value: intent });
+      } catch (error) {
+        console.error("Erro ao votar no post:", error);
+        setPosts(prev => prev.map(p => (
+          p.id === postId
+            ? { ...p, userVote: previousUserVote, _count: { ...p._count, votes: previousVotes } }
+            : p
+        )));
+      }
   };
 
   const handleFollow = async (username: string) => {
@@ -63,6 +98,18 @@ export default function FeedPage() {
 
   const formatDate = (dateString: string) => {
     try { return new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(dateString)); } catch (e) { return ""; }
+  };
+
+  const handleSharePost = async (e: React.MouseEvent, postId: string) => {
+    e.stopPropagation();
+    try {
+      await navigator.clipboard.writeText(`${window.location.origin}/post/${postId}`);
+      setCopiedPostId(postId);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopiedPostId(null), 2000);
+    } catch (error) {
+      console.error("Erro ao copiar link:", error);
+    }
   };
 
   // --- 2. NOVA FUNÇÃO: Remover post da lista visualmente ---
@@ -101,11 +148,11 @@ export default function FeedPage() {
                           
                           {/* Coluna Votos (Mantida) */}
                           <div className="w-12 bg-zinc-950/30 flex flex-col items-center py-3 border-r border-zinc-800/50 gap-1 shrink-0">
-                              <button onClick={(e) => votePost(e, post.id, 1)} className={`p-1 rounded transition-all active:scale-90 ${post.userVote === 1 ? 'text-orange-500 bg-orange-500/10' : 'text-zinc-500 hover:text-orange-500 hover:bg-zinc-800/50'}`}>
+                              <button aria-label="Votar positivamente" onClick={(e) => votePost(e, post.id, 1)} className={`p-1 rounded transition-all active:scale-90 ${post.userVote === 1 ? 'text-orange-500 bg-orange-500/10' : 'text-zinc-500 hover:text-orange-500 hover:bg-zinc-800/50'}`}>
                                   <ArrowBigUp size={24} strokeWidth={2} className={post.userVote === 1 ? 'fill-orange-500/20' : ''} />
                               </button>
                               <span className={`font-bold text-sm my-1 ${post.userVote !== 0 ? (post.userVote === 1 ? 'text-orange-500' : 'text-violet-500') : 'text-zinc-200'}`}>{post._count?.votes || 0}</span>
-                              <button onClick={(e) => votePost(e, post.id, -1)} className={`p-1 rounded transition-all active:scale-90 ${post.userVote === -1 ? 'text-violet-500 bg-violet-500/10' : 'text-zinc-500 hover:text-violet-500 hover:bg-zinc-800/50'}`}>
+                              <button aria-label="Votar negativamente" onClick={(e) => votePost(e, post.id, -1)} className={`p-1 rounded transition-all active:scale-90 ${post.userVote === -1 ? 'text-violet-500 bg-violet-500/10' : 'text-zinc-500 hover:text-violet-500 hover:bg-zinc-800/50'}`}>
                                   <ArrowBigDown size={24} strokeWidth={2} className={post.userVote === -1 ? 'fill-violet-500/20' : ''} />
                               </button>
                           </div>
@@ -116,7 +163,7 @@ export default function FeedPage() {
                               {/* HEADER DO POST */}
                               <div className="flex items-start justify-between mb-3">
                                   <div className="flex items-center gap-3">
-                                      <img src={post.author.avatarUrl || `https://ui-avatars.com/api/?name=${post.author.name}&background=random`} className="w-8 h-8 rounded-full ring-1 ring-zinc-700 object-cover" />
+                                      <img src={post.author.avatarUrl || `https://ui-avatars.com/api/?name=${encodeURIComponent(post.author.name)}&background=random`} alt={post.author.name} className="w-8 h-8 rounded-full ring-1 ring-zinc-700 object-cover" />
                                       <div className="flex items-center gap-2 flex-wrap text-sm">
                                           {post.project ? (
                                               <span className="font-bold text-zinc-200 hover:underline cursor-pointer" onClick={(e) => { e.stopPropagation(); navigate(`/projects/${post.project.slug}`); }}>c/{post.project.name}</span>
@@ -146,8 +193,8 @@ export default function FeedPage() {
                                   <button className="flex items-center gap-2 hover:bg-zinc-800/50 px-2 py-1.5 rounded text-zinc-500 hover:text-zinc-300 transition-colors text-xs font-bold">
                                       <MessageCircle size={16}/> <span>{post._count?.comments || 0} Comentários</span>
                                   </button>
-                                  <button onClick={(e) => { e.stopPropagation(); }} className="flex items-center gap-2 hover:bg-zinc-800/50 px-2 py-1.5 rounded text-zinc-500 hover:text-zinc-300 transition-colors text-xs font-bold">
-                                      <Share2 size={16}/> <span>Compartilhar</span>
+                                  <button onClick={(e) => handleSharePost(e, post.id)} className="flex items-center gap-2 hover:bg-zinc-800/50 px-2 py-1.5 rounded text-zinc-500 hover:text-zinc-300 transition-colors text-xs font-bold">
+                                      <Share2 size={16}/> <span>{copiedPostId === post.id ? "Link copiado!" : "Compartilhar"}</span>
                                   </button>
                               </div>
                           </div>
@@ -181,7 +228,7 @@ export default function FeedPage() {
                {suggestions.length > 0 ? suggestions.map((u: any) => (
                    <div key={u.id} className="flex justify-between items-center group">
                        <Link to={`/profile/${u.username}`} className="flex items-center gap-3 flex-1 min-w-0">
-                           <img src={u.avatarUrl || `https://ui-avatars.com/api/?name=${u.name}`} className="w-8 h-8 rounded-full object-cover bg-zinc-800"/>
+                           <img src={u.avatarUrl || `https://ui-avatars.com/api/?name=${encodeURIComponent(u.name)}`} alt={u.name} className="w-8 h-8 rounded-full object-cover bg-zinc-800"/>
                            <div className="leading-tight truncate">
                                <p className="text-sm font-bold text-zinc-200 group-hover:text-white transition-colors truncate">{u.name}</p>
                                <p className="text-[10px] text-zinc-500 truncate">@{u.username}</p>

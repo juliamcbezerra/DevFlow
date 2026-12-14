@@ -17,13 +17,17 @@ export function Sidebar() {
   const currentType = searchParams.get('type') || 'foryou';
 
   useEffect(() => {
+      let cancelled = false;
       async function loadShortcuts() {
           try {
               const data = await projectService.getAll('following'); 
-              setMyProjects(data.slice(0, 10)); // Garante até 10 projetos
+              if (!cancelled) setMyProjects(data.slice(0, 10));
           } catch (error) { console.error("Erro ao carregar atalhos", error); }
       }
       loadShortcuts();
+      return () => {
+        cancelled = true;
+      };
   }, []);
 
   const handleTypeChange = (type: 'foryou' | 'following') => {
@@ -108,7 +112,7 @@ export function Sidebar() {
                             }`}
                         >
                             {proj.avatarUrl ? (
-                                <img src={proj.avatarUrl} className="w-5 h-5 rounded-md object-cover bg-zinc-950 ring-1 ring-zinc-800" />
+                                <img src={proj.avatarUrl} alt={proj.name} className="w-5 h-5 rounded-md object-cover bg-zinc-950 ring-1 ring-zinc-800" />
                             ) : (
                                 <div className="w-5 h-5 rounded-md bg-zinc-800 flex items-center justify-center text-[10px] font-bold text-zinc-500 group-hover:text-white group-hover:bg-violet-600 transition-colors">
                                     {proj.name[0]}
@@ -153,7 +157,10 @@ export function Sidebar() {
 
       {/* MODAL */}
       {isModalOpen && (
-        <CreateProjectModal onClose={() => setIsModalOpen(false)} />
+        <CreateProjectModal
+          onClose={() => setIsModalOpen(false)}
+          onCreated={(created) => setMyProjects(prev => [created, ...prev].slice(0, 10))}
+        />
       )}
     </>
   );

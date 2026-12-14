@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, Link } from "react-router-dom";
-import { Lock, KeyRound, Loader2, CheckCircle2 } from "lucide-react";
+import { KeyRound, CheckCircle2 } from "lucide-react";
 import { motion, Variants } from "framer-motion";
 import api from "../services/api";
 import { Input } from "../components/ui/Input"; 
@@ -9,28 +9,51 @@ import { Button } from "../components/ui/Button";
 export default function ResetPasswordPage() {
   const location = useLocation();
   const navigate = useNavigate();
-  const email = location.state?.email || "";
+  const initialEmail: string = location.state?.email || "";
 
+  const [email, setEmail] = useState(initialEmail);
   const [code, setCode] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const redirectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current) clearTimeout(redirectTimerRef.current);
+    };
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (password !== confirmPassword) return alert("Senhas não conferem");
+    setErrorMsg(null);
+
+    if (!email.trim()) {
+      setErrorMsg("Informe o e-mail da conta.");
+      return;
+    }
+    if (password.length < 8) {
+      setErrorMsg("A nova senha deve ter pelo menos 8 caracteres.");
+      return;
+    }
+    if (password !== confirmPassword) {
+      setErrorMsg("As senhas não conferem.");
+      return;
+    }
     
     setLoading(true);
     try {
-        await api.post('/auth/reset-password', { email, code, newPassword: password });
-        setSuccess(true);
-        setTimeout(() => navigate('/login'), 3000);
-    } catch (error) {
-        console.error(error);
-        alert("Erro ao redefinir. Código inválido ou expirado.");
+      await api.post('/auth/reset-password', { email: email.trim(), code: code.trim(), newPassword: password });
+      setSuccess(true);
+      redirectTimerRef.current = setTimeout(() => navigate('/login'), 3000);
+    } catch (error: any) {
+      console.error(error);
+      const msg = error?.response?.data?.message || "Erro ao redefinir. Código inválido ou expirado.";
+      setErrorMsg(Array.isArray(msg) ? msg[0] : msg);
     } finally {
-        setLoading(false);
+      setLoading(false);
     }
   };
 
@@ -68,10 +91,23 @@ export default function ResetPasswordPage() {
                             <KeyRound size={24} />
                         </div>
                         <h1 className="text-2xl font-bold text-white">Redefinir Senha</h1>
-                        <p className="text-sm text-zinc-400 mt-2">Para: <span className="text-white font-mono">{email}</span></p>
+                        {initialEmail && (
+                          <p className="text-sm text-zinc-400 mt-2">Para: <span className="text-white font-mono">{initialEmail}</span></p>
+                        )}
                     </div>
 
+                    {errorMsg && (
+                      <div className="mb-4 rounded-xl border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300 text-center">
+                        {errorMsg}
+                      </div>
+                    )}
+
                     <form onSubmit={handleSubmit} className="space-y-4">
+                        {!initialEmail && (
+                          <div>
+                            <Input label="E-mail" type="email" placeholder="seu@email.com" value={email} onChange={e => setEmail(e.target.value)} required />
+                          </div>
+                        )}
                         <div>
                             <Input label="Código de 6 dígitos" placeholder="Ex: 123456" value={code} onChange={e => setCode(e.target.value)} className="font-mono tracking-widest text-center text-lg"/>
                         </div>

@@ -1,4 +1,4 @@
-import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import { createContext, useCallback, useContext, useState, useEffect, useMemo, ReactNode } from 'react';
 import api from '../services/api';
 
 export interface User {
@@ -21,12 +21,12 @@ interface AuthContextData {
   isAuthenticated: boolean;
   signIn: (data: any) => Promise<User | void>; 
   signUp: (data: any) => Promise<void>;
-  signOut: () => void;
+  signOut: () => Promise<void>;
   updateUser: (data: Partial<User>) => void;
   loading: boolean;
 }
 
-const AuthContext = createContext<AuthContextData>({} as AuthContextData);
+const AuthContext = createContext<AuthContextData | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -37,17 +37,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const storedToken = localStorage.getItem('@DevFlow:token');
 
     if (storedUser && storedToken) {
-      // Restaura o token nas requisições do Axios
-      api.defaults.headers.common['Authorization'] = `Bearer ${storedToken}`;
-      
-      // É crucial garantir que o storedUser parseado corresponda à interface User
-      const parsedUser: User = JSON.parse(storedUser);
-      setUser(parsedUser);
+      try {
+        const parsedUser: User = JSON.parse(storedUser);
+        api.defaults.headers.common['Authorization'] = `Bearer ${storedToken}`;
+        setUser(parsedUser);
+      } catch {
+        localStorage.removeItem('@DevFlow:user');
+        localStorage.removeItem('@DevFlow:token');
+      }
     }
     setLoading(false);
   }, []);
 
-  async function signIn(credentials: any): Promise<User | void> {
+  const signIn = useCallback(async (credentials: any): Promise<User | void> => {
     try {
       const response = await api.post('/auth/signin', {
         login: credentials.login,
@@ -56,8 +58,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }, {
         withCredentials: true, 
       });
-    
-      console.log('🔐 [Auth] Resposta do SignIn:', response.data);
 
       const { user, access_token } = response.data;
       
@@ -65,8 +65,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         console.error('❌ [Auth] Dados de login incompletos.');
         return;
       }
-
-      console.log('🔑 [Auth] Token recebido:', access_token.substring(0, 20) + '...');
 
       // Salva o Token
       localStorage.setItem('@DevFlow:token', access_token);
@@ -77,50 +75,57 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       localStorage.setItem('@DevFlow:user', JSON.stringify(user));
 
       window.dispatchEvent(new Event('userLoggedIn'));
-
-      console.log('✅ [Auth] Login completo! Token salvo.');
       
-      // Retorna o objeto do usuário para navegação imediata
       return user; 
-      
     } catch (error) {
-        console.error('❌ [Auth] Erro durante o login:', error);
-        throw error; 
+      console.error('❌ [Auth] Erro durante o login:', error);
+      throw error; 
     }
-  }
+  }, []);
 
-  async function signUp(credentials: any) {
+  const signUp = useCallback(async (credentials: any) => {
     await api.post('/auth/signup', credentials);
-  }
+  }, []);
 
-  function signOut() {
-    setUser(null);
-    localStorage.removeItem('@DevFlow:user');
-    localStorage.removeItem('@DevFlow:token'); // Remove o token
-    delete api.defaults.headers.common['Authorization']; // Limpa o header
-    window.location.href = '/login';
-  }
-
-  const updateUser = (data: Partial<User>) => {
-    if (user) {
-      // 💥 CRUCIAL: Atualiza o estado local e o LocalStorage para 
-      // garantir que a guarda de rota tenha o valor correto (onboardingCompleted: true)
-      const updatedUser = { ...user, ...data };
-      setUser(updatedUser);
-      localStorage.setItem('@DevFlow:user', JSON.stringify(updatedUser));
+  const signOut = useCallback(async () => {
+    try {
+      await api.post('/auth/logout');
+    } catch {
+      // prossegue com limpeza local mesmo se a sessão já expirou no servidor
+    } finally {
+      setUser(null);
+      localStorage.removeItem('@DevFlow:user');
+      localStorage.removeItem('@DevFlow:token');
+      delete api.defaults.headers.common['Authorization'];
+      window.dispatchEvent(new Event('userLoggedOut'));
+      window.location.href = '/login';
     }
-  };
+  }, []);
+
+  const updateUser = useCallback((data: Partial<User>) => {
+    setUser((prev) => {
+      if (!prev) return prev;
+      const updatedUser = { ...prev, ...data };
+      localStorage.setItem('@DevFlow:user', JSON.stringify(updatedUser));
+      return updatedUser;
+    });
+  }, []);
+
+  const value = useMemo(
+    () => ({
+      user,
+      isAuthenticated: !!user,
+      signIn,
+      signUp,
+      signOut,
+      updateUser,
+      loading,
+    }),
+    [user, signIn, signUp, signOut, updateUser, loading],
+  );
 
   return (
-    <AuthContext.Provider value={{ 
-        user, 
-        isAuthenticated: !!user, 
-        signIn, 
-        signUp, 
-        signOut, 
-        updateUser,
-        loading 
-    }}>
+    <AuthContext.Provider value={value}>
       {children}
     </AuthContext.Provider>
   );

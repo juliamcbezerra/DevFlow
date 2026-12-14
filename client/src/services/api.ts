@@ -1,22 +1,32 @@
 /// <reference types="vite/client" />
 import axios from 'axios';
 
+const PUBLIC_PATHS = [
+  '/login',
+  '/register',
+  '/signup',
+  '/verify-email',
+  '/verification-sent',
+  '/reset-password',
+];
+
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_URL, 
   withCredentials: true, 
-  
 });
 
 // Interceptor de Resposta
 api.interceptors.response.use(
   (response) => response,
   (error) => {
-    // Se o Backend retornar 401 (Não Autorizado), significa que o Cookie expirou ou é inválido
     if (error.response && error.response.status === 401) {
-      console.error('Sessão expirada. Redirecionando para login...');
-      
-      // Só redireciona se já não estiver na tela de login (para evitar loop)
-      if (window.location.pathname !== '/login') {
+      localStorage.removeItem('@DevFlow:token');
+      localStorage.removeItem('@DevFlow:user');
+      delete api.defaults.headers.common['Authorization'];
+      window.dispatchEvent(new Event('userLoggedOut'));
+
+      const isPublicRoute = PUBLIC_PATHS.includes(window.location.pathname);
+      if (!isPublicRoute) {
         window.location.href = '/login';
       }
     }

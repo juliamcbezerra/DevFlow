@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { MessageCircle, ArrowBigUp, ArrowBigDown } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
@@ -17,7 +17,8 @@ interface Comment {
     avatarUrl?: string;
   };
   score: number; // Vem do backend
-  votes: { userId: string, value: number }[]; // Para saber se eu votei
+  userVote?: number;
+  votes?: { userId: string; value: number }[];
   replies?: Comment[];
 }
 
@@ -29,34 +30,7 @@ interface CommentTreeProps {
 }
 
 export function CommentTree({ comments, level = 0, postId, onReplyAdded }: CommentTreeProps) {
-  const { user } = useAuth();
-  const [replyingTo, setReplyingTo] = useState<string | null>(null);
-  
-  // Estado local para gerenciar votos visualmente sem refetch
-  // Armazena { commentId: { score: number, userVote: number } }
-  const [voteState, setVoteState] = useState<Record<string, { score: number, userVote: number }>>({});
-
   if (!comments || comments.length === 0) return null;
-
-  const getVoteData = (comment: Comment) => {
-    // Se já temos estado local modificado, usa ele
-    if (voteState[comment.id]) {
-        return voteState[comment.id];
-    }
-    // Senão, calcula do inicial
-    const userVote = comment.votes?.find(v => v.userId === user?.id)?.value || 0;
-    return { score: comment.score || 0, userVote };
-  };
-
-  const handleVote = async (commentId: string, intent: number) => {
-      const comment = comments.find(c => c.id === commentId); // Acha na lista atual (rasa)
-      // Nota: Em árvore profunda, ideal é ter componente separado <CommentItem> para gerenciar estado isolado.
-      // Mas vamos usar a lógica de estado global local.
-      
-      // Encontra dados atuais (do state ou do objeto original)
-      // Como estamos num map recursivo, precisamos de uma estratégia.
-      // ESTRATÉGIA MELHOR: Vamos criar um sub-componente <CommentItem> aqui mesmo.
-  };
 
   return (
     <div className={`space-y-6 ${level > 0 ? 'mt-4 border-l-2 border-zinc-800 pl-4 ml-2' : ''}`}>
@@ -79,18 +53,26 @@ function CommentItem({ comment, postId, onReplyAdded, level }: { comment: Commen
     const [isReplying, setIsReplying] = useState(false);
     
     // Estado de Voto Local
+    const resolvedInitialVote = comment.userVote ?? (comment.votes?.find(v => v.userId === user?.id)?.value || 0);
     const [localScore, setLocalScore] = useState(comment.score || 0);
-    const [localUserVote, setLocalUserVote] = useState(comment.votes?.find(v => v.userId === user?.id)?.value || 0);
+    const [localUserVote, setLocalUserVote] = useState(resolvedInitialVote);
+
+    useEffect(() => {
+        setLocalScore(comment.score || 0);
+        setLocalUserVote(comment.userVote ?? (comment.votes?.find(v => v.userId === user?.id)?.value || 0));
+    }, [comment.score, comment.userVote, comment.votes, user?.id]);
 
     const handleVote = async (intent: number) => {
-        const currentVote = localUserVote;
+        const previousScore = localScore;
+        const previousVote = localUserVote;
+
         let newVote = 0;
         let scoreDelta = 0;
 
-        if (currentVote === intent) {
+        if (previousVote === intent) {
             newVote = 0;
             scoreDelta = -intent;
-        } else if (currentVote === 0) {
+        } else if (previousVote === 0) {
             newVote = intent;
             scoreDelta = intent;
         } else {
@@ -99,9 +81,15 @@ function CommentItem({ comment, postId, onReplyAdded, level }: { comment: Commen
         }
 
         setLocalUserVote(newVote);
-        setLocalScore(prev => prev + scoreDelta);
+        setLocalScore(previousScore + scoreDelta);
 
-        await api.post('/social/comments/vote', { commentId: comment.id, value: intent });
+        try {
+            await api.post('/social/comments/vote', { commentId: comment.id, value: intent });
+        } catch (error) {
+            console.error("Erro ao votar no comentário", error);
+            setLocalUserVote(previousVote);
+            setLocalScore(previousScore);
+        }
     };
 
     const formatDate = (dateString: string) => {
@@ -162,7 +150,6 @@ function CommentItem({ comment, postId, onReplyAdded, level }: { comment: Commen
                                 onSuccess={(data) => {
                                     if(onReplyAdded) onReplyAdded(data);
                                     setIsReplying(false);
-                                    window.location.reload(); // Refresh simples
                                 }}
                                 onCancel={() => setIsReplying(false)}
                             />

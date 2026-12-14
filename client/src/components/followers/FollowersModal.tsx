@@ -23,6 +23,7 @@ export function FollowersModal({ username, type, isOpen, onClose, onFollowersUpd
 
   useEffect(() => {
     if (!isOpen) return;
+    let cancelled = false;
     
     async function loadUsers() {
       setLoading(true);
@@ -32,27 +33,32 @@ export function FollowersModal({ username, type, isOpen, onClose, onFollowersUpd
         const data = type === 'followers' 
           ? await userService.getFollowers(username)
           : await userService.getFollowing(username);
+        if (cancelled) return;
         setUsers(data || []);
 
         // Se estamos visualizando seguidores do próprio perfil, carregar quem estamos seguindo
         if (type === 'followers' && currentUser?.username === username) {
           try {
             const following = await userService.getFollowing(username);
-            setFollowingSet(new Set(following.map(u => u.id)));
+            if (!cancelled) setFollowingSet(new Set(following.map(u => u.id)));
           } catch (err) {
             console.error('Erro ao carregar seguindo:', err);
           }
         }
       } catch (error: any) {
+        if (cancelled) return;
         console.error(`Erro ao carregar ${type}:`, error);
         setError(`Erro ao carregar ${type === 'followers' ? 'seguidores' : 'seguindo'}.`);
         setUsers([]);
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     }
 
     loadUsers();
+    return () => {
+      cancelled = true;
+    };
   }, [isOpen, username, type, currentUser?.username]);
 
   const handleToggleFollow = async (user: User) => {
@@ -61,11 +67,14 @@ export function FollowersModal({ username, type, isOpen, onClose, onFollowersUpd
       await userService.toggleFollow(user.username);
       
       if (type === 'following') {
-        // Remover de "Seguindo" - removemos porque deixamos de seguir
-        setUsers(prev => prev.filter(u => u.id !== user.id));
-        // Chamar callback para atualizar perfil
+        let nextCount = 0;
+        setUsers(prev => {
+          const next = prev.filter(u => u.id !== user.id);
+          nextCount = next.length;
+          return next;
+        });
         if (onFollowersUpdate) {
-          onFollowersUpdate(users.length - 1);
+          onFollowersUpdate(nextCount);
         }
       } else {
         // Em "Seguidores" - NÃO removemos da lista, apenas atualizamos estado
@@ -112,7 +121,7 @@ export function FollowersModal({ username, type, isOpen, onClose, onFollowersUpd
     if (type === 'following') {
       return 'Deixar de seguir';
     } else {
-      return followingSet.has(user.id) ? 'Remover dos seguidores' : 'Seguir de volta';
+      return followingSet.has(user.id) ? 'Deixar de seguir' : 'Seguir de volta';
     }
   };
 
@@ -121,13 +130,13 @@ export function FollowersModal({ username, type, isOpen, onClose, onFollowersUpd
   const title = type === 'followers' ? 'Seguidores' : 'Seguindo';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in duration-200">
+    <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in duration-200">
       <div className="bg-zinc-900 border border-zinc-800 w-full max-w-md rounded-2xl shadow-2xl animate-in zoom-in-95 flex flex-col max-h-[90vh]">
         
         {/* HEADER */}
         <div className="flex justify-between items-center p-6 border-b border-zinc-800 shrink-0">
           <h2 className="text-xl font-bold text-white">{title}</h2>
-          <button onClick={onClose} className="text-zinc-500 hover:text-white transition-colors">
+          <button onClick={onClose} aria-label="Fechar" className="text-zinc-500 hover:text-white transition-colors">
             <X size={24} />
           </button>
         </div>
@@ -161,7 +170,7 @@ export function FollowersModal({ username, type, isOpen, onClose, onFollowersUpd
                       className="flex items-center gap-3 flex-1 min-w-0 text-left hover:opacity-80 transition-opacity"
                     >
                       <img 
-                        src={user.avatarUrl || `https://ui-avatars.com/api/?name=${user.name}`}
+                        src={user.avatarUrl || `https://ui-avatars.com/api/?name=${encodeURIComponent(user.name)}`}
                         alt={user.name}
                         className="w-10 h-10 rounded-full object-cover shrink-0"
                       />

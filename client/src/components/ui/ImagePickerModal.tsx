@@ -111,36 +111,48 @@ export function ImagePickerModal({
   };
 
   const handleLinkSubmit = async () => {
-    if (!linkInput.trim()) {
+    const trimmed = linkInput.trim();
+    if (!trimmed) {
       setUploadState({ isLoading: false, error: "Digite uma URL válida", isDragging: false });
+      return;
+    }
+
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(trimmed);
+      if (parsedUrl.protocol !== "https:" && parsedUrl.protocol !== "http:") {
+        setUploadState({ isLoading: false, error: "Use apenas links http:// ou https://.", isDragging: false });
+        return;
+      }
+    } catch {
+      setUploadState({ isLoading: false, error: "Digite uma URL válida.", isDragging: false });
       return;
     }
 
     setUploadState({ isLoading: true, error: null, isDragging: false });
 
-    try {
-      // Validar se a URL é acessível
-      const img = new Image();
-      img.onload = async () => {
-        await onImageSelect(linkInput);
+    const img = new Image();
+    img.onload = async () => {
+      try {
+        await onImageSelect(parsedUrl.toString());
         setUploadState({ isLoading: false, error: null, isDragging: false });
         handleClose();
-      };
-      img.onerror = () => {
+      } catch {
         setUploadState({
           isLoading: false,
-          error: "URL inválida ou imagem inacessível",
+          error: "Erro ao selecionar a imagem.",
           isDragging: false,
         });
-      };
-      img.src = linkInput;
-    } catch (err) {
+      }
+    };
+    img.onerror = () => {
       setUploadState({
         isLoading: false,
-        error: "Erro ao validar URL",
+        error: "URL inválida ou imagem inacessível",
         isDragging: false,
       });
-    }
+    };
+    img.src = parsedUrl.toString();
   };
 
   const handleUploadConfirm = async () => {
