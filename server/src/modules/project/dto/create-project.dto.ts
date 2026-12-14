@@ -1,18 +1,34 @@
 // server/src/modules/project/dto/create-project.dto.ts
-import { IsNotEmpty, IsOptional, IsString, IsUrl, IsArray, IsObject } from 'class-validator';
+import { Transform } from 'class-transformer';
+import {
+  ArrayMaxSize,
+  IsArray,
+  IsNotEmpty,
+  IsObject,
+  IsOptional,
+  IsString,
+  IsUrl,
+  MaxLength,
+} from 'class-validator';
 import { ApiProperty } from '@nestjs/swagger';
+
+const emptyStringToUndefined = ({ value }: { value: unknown }) =>
+  typeof value === 'string' && value.trim() === '' ? undefined : value;
 
 export class CreateProjectDto {
   @IsString()
   @IsNotEmpty()
+  @MaxLength(100)
   name: string;
 
   @IsString()
   @IsNotEmpty()
+  @MaxLength(80)
   slug: string;
 
   @IsString()
   @IsOptional()
+  @MaxLength(1000)
   description?: string;
   
   @ApiProperty({
@@ -20,9 +36,10 @@ export class CreateProjectDto {
     example: 'https://meu-bucket-s3.amazonaws.com/banner-123.jpg',
     required: false,
   })
+  @Transform(emptyStringToUndefined)
   @IsOptional()
   @IsString()
-  @IsUrl({}, { message: 'A imagem do projeto deve ser uma URL válida' })
+  @IsUrl({ protocols: ['http', 'https'], require_protocol: true }, { message: 'A imagem do projeto deve ser uma URL válida' })
   bannerImage?: string;
 
   @ApiProperty({
@@ -30,24 +47,33 @@ export class CreateProjectDto {
     example: 'https://meu-bucket-s3.amazonaws.com/project-123.jpg',
     required: false,
   })
+  @Transform(emptyStringToUndefined)
   @IsOptional()
   @IsString()
-  @IsUrl({}, { message: 'A imagem do projeto deve ser uma URL válida' })
+  @IsUrl({ protocols: ['http', 'https'], require_protocol: true }, { message: 'A imagem do projeto deve ser uma URL válida' })
   projectImage?: string;
 
   @IsArray()
+  @IsString({ each: true })
+  @ArrayMaxSize(20)
+  @MaxLength(32, { each: true })
   @IsOptional()
   tags?: string[];
 
-  @IsString()
+  @Transform(emptyStringToUndefined)
   @IsOptional()
+  @IsString()
+  @IsUrl({ protocols: ['http', 'https'], require_protocol: true }, { message: 'Avatar do projeto deve ser uma URL válida' })
   avatarUrl?: string;
   
-  @IsString()
+  @Transform(emptyStringToUndefined)
   @IsOptional()
+  @IsString()
+  @IsUrl({ protocols: ['http', 'https'], require_protocol: true }, { message: 'Banner do projeto deve ser uma URL válida' })
   bannerUrl?: string;
 
   @IsOptional()
+  @IsObject()
   socialLinks?: {
     github?: string;
     discord?: string;

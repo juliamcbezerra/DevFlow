@@ -1,4 +1,7 @@
-import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException, UnauthorizedException } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
+import * as bcrypt from 'bcrypt';
+import type { Response } from 'express';
 import { PrismaService } from '../../prisma/prisma.service';
 import { UpdateInterestsDto } from './dto/update-interests.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
@@ -20,58 +23,88 @@ export class UserService {
     });
   }
 
+  private buildProfileData(dto: UpdateProfileDto) {
+    return {
+      name: dto.name,
+      bio: dto.bio,
+      avatarUrl: dto.avatarUrl,
+      bannerUrl: dto.bannerUrl,
+      location: dto.location,
+      socialLinks: dto.socialLinks || undefined,
+      interestTags: dto.interestTags,
+    };
+  }
+
   // 2. Atualizar Perfil (Geral)
   async updateProfile(userId: string, dto: UpdateProfileDto) {
     // Certifique-se de que a rota PATCH /users/me não altere o onboardingCompleted
     return this.prisma.user.update({
       where: { id: userId },
-      data: {
-        name: dto.name,
-        bio: dto.bio,
-        avatarUrl: dto.avatarUrl,
-        bannerUrl: dto.bannerUrl, 
-        location: dto.location, 
-        socialLinks: dto.socialLinks || undefined, 
-        interestTags: dto.interestTags
-      },
+      data: this.buildProfileData(dto),
       select: {
         id: true, name: true, username: true, 
         avatarUrl: true, bannerUrl: true, 
         bio: true, location: true, socialLinks: true, 
         interestTags: true,
-        onboardingCompleted: true, // Incluído para consistência com o retorno do finishOnboarding
+        onboardingCompleted: true,
       }
     });
   }
 
-  // 💥 3. Finalizar Onboarding (NOVO MÉTODO)
-  // Esta rota é chamada pelo Front-end em PATCH /users/me/onboarding
+  // 💥 3. Finalizar Onboarding
   async finishOnboarding(userId: string, dto: UpdateProfileDto) {
-    
-    const updatedUser = await this.prisma.user.update({
+    return this.prisma.user.update({
       where: { id: userId },
       data: {
-        name: dto.name, // O nome pode ser preenchido/alterado no onboarding
-        bio: dto.bio,
-        avatarUrl: dto.avatarUrl,
-        bannerUrl: dto.bannerUrl, 
-        location: dto.location, 
-        socialLinks: dto.socialLinks || undefined, 
-        interestTags: dto.interestTags,
-        
-        // 💥 CRUCIAL: Marca a conclusão
-        onboardingCompleted: true, 
+        ...this.buildProfileData(dto),
+        onboardingCompleted: true,
       },
       select: {
         id: true, name: true, username: true, 
         avatarUrl: true, bannerUrl: true, 
         bio: true, location: true, socialLinks: true, 
         interestTags: true,
-        onboardingCompleted: true, // Retorna a flag TRUE
+        onboardingCompleted: true,
       }
     });
-    
-    return updatedUser;
+  }
+
+  async deleteAccount(userId: string, password: string, res: Response) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, password: true },
+    });
+
+    if (!user) throw new NotFoundException('Usuário não encontrado');
+
+    const isPasswordValid = await bcrypt.compare(password, user.password);
+    if (!isPasswordValid) {
+      throw new UnauthorizedException('Senha incorreta.');
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.follows.deleteMany({
+        where: { OR: [{ followerId: userId }, { followingId: userId }] },
+      });
+      await tx.vote.deleteMany({ where: { userId } });
+      await tx.comment.deleteMany({ where: { authorId: userId } });
+      await tx.notification.updateMany({
+        where: { triggerUserId: userId },
+        data: { triggerUserId: null },
+      });
+      await tx.message.deleteMany({
+        where: { OR: [{ senderId: userId }, { receiverId: userId }] },
+      });
+      await tx.user.delete({ where: { id: userId } });
+    });
+
+    res.clearCookie('access_token', {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'lax',
+    });
+
+    return { message: 'Conta excluída com sucesso.' };
   }
 
 
@@ -85,7 +118,7 @@ export class UserService {
     }
 
     const me = await this.prisma.user.findUnique({ where: { id: userId }, include: { following: true } });
-    if (!me) throw new Error("Usuário não encontrado");
+    if (!me) throw new NotFoundException("Usuário não encontrado");
 
     const myFollowingIds = me.following.map(f => f.followingId);
     const myTags = me.interestTags || [];
@@ -94,7 +127,10 @@ export class UserService {
       where: { id: { notIn: [userId, ...myFollowingIds] } },
       select: {
         id: true, name: true, username: true, avatarUrl: true, interestTags: true,
-        followedBy: { select: { followerId: true } }, 
+        followedBy: {
+          where: { followerId: { in: myFollowingIds } },
+          select: { followerId: true },
+        },
         _count: { select: { followedBy: true } }
       },
       take: 100 
@@ -104,8 +140,7 @@ export class UserService {
       let score = 0;
       const commonTags = user.interestTags.filter(tag => myTags.includes(tag)).length;
       score += (commonTags * 10);
-      const userFollowersIds = user.followedBy.map(f => f.followerId);
-      const commonConnections = userFollowersIds.filter(id => myFollowingIds.includes(id)).length;
+      const commonConnections = user.followedBy.length;
       score += (commonConnections * 5);
       const { followedBy, ...userData } = user;
       return { ...userData, commonTags, commonConnections, score };
@@ -119,10 +154,18 @@ export class UserService {
     const user = await this.prisma.user.findUnique({
       where: { username },
       select: {
-        id: true, name: true, username: true, avatarUrl: true, bio: true, interestTags: true, createdAt: true, bannerUrl: true, location: true, socialLinks: true, onboardingCompleted: true, // 💡 Incluído aqui também
-        _count: { select: { followedBy: true, following: true, posts: true, projectsOwned: true } },
+        id: true, name: true, username: true, avatarUrl: true, bio: true, interestTags: true, createdAt: true, bannerUrl: true, location: true, socialLinks: true, onboardingCompleted: true,
+        _count: {
+          select: {
+            followedBy: true,
+            following: true,
+            posts: { where: { deletedAt: null } },
+            projectsOwned: true,
+          },
+        },
         followedBy: currentUserId ? { where: { followerId: currentUserId } } : false,
         posts: {
+          where: { deletedAt: null },
           take: 5, orderBy: { createdAt: 'desc' },
           select: { id: true, content: true, createdAt: true, _count: { select: { votes: true, comments: true } } }
         }
@@ -150,24 +193,50 @@ export class UserService {
     });
 
     if (existingFollow) {
-      await this.prisma.follows.delete({
-        where: { followerId_followingId: { followerId, followingId: targetUser.id } },
-      });
+      try {
+        await this.prisma.follows.delete({
+          where: { followerId_followingId: { followerId, followingId: targetUser.id } },
+        });
+      } catch (error) {
+        if (!(error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025')) {
+          throw error;
+        }
+      }
       return { isFollowing: false };
     } else {
-      await this.prisma.follows.create({
-        data: { followerId, followingId: targetUser.id },
+      try {
+        await this.prisma.follows.create({
+          data: { followerId, followingId: targetUser.id },
+        });
+      } catch (error) {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+          return { isFollowing: true };
+        }
+        throw error;
+      }
+
+      // --- Notificação (evita spam por toggle repetido) ---
+      const recentCutoff = new Date(Date.now() - 10 * 60 * 1000);
+      const recentNotif = await this.prisma.notification.findFirst({
+        where: {
+          userId: targetUser.id,
+          triggerUserId: followerId,
+          type: 'FOLLOW',
+          createdAt: { gte: recentCutoff },
+        },
+        select: { id: true },
       });
 
-      // --- Notificação ---
-      const follower = await this.prisma.user.findUnique({ where: { id: followerId } });
-      if (follower) {
+      if (!recentNotif) {
+        const follower = await this.prisma.user.findUnique({ where: { id: followerId }, select: { name: true } });
+        if (follower) {
           await this.notificationService.createAndSend(
-              targetUser.id,
-              `${follower.name} começou a te seguir.`,
-              'FOLLOW',
-              followerId
+            targetUser.id,
+            `${follower.name} começou a te seguir.`,
+            'FOLLOW',
+            followerId
           );
+        }
       }
       return { isFollowing: true };
     }

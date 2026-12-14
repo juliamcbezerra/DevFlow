@@ -85,6 +85,8 @@ model User {
   // Mensagens
   sentMessages     Message[]     @relation("SentMessages")
   receivedMessages Message[]     @relation("ReceivedMessages")
+
+  @@index([verificationToken])
 }
 
 model Session {
@@ -95,6 +97,8 @@ model Session {
   createdAt    DateTime @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }
 
 // --- GRAFO SOCIAL ---
@@ -108,6 +112,7 @@ model Follows {
   createdAt DateTime @default(now())
 
   @@id([followerId, followingId]) 
+  @@index([followingId])
 }
 
 // --- COMUNIDADES (PROJETOS) ---
@@ -216,6 +221,10 @@ model Comment {
   replies   Comment[] @relation("CommentReplies")
 
   votes     Vote[]    
+
+  @@index([postId])
+  @@index([parentId])
+  @@index([authorId])
 }
 
 model Vote {
@@ -231,7 +240,10 @@ model Vote {
   commentId String?
   comment   Comment? @relation(fields: [commentId], references: [id], onDelete: Cascade)
 
-  @@unique([userId, postId, commentId]) 
+  @@unique([userId, postId])
+  @@unique([userId, commentId])
+  @@index([postId])
+  @@index([commentId])
 }
 
 // --- NOTIFICAÇÕES (Atualizado) ---
@@ -255,6 +267,8 @@ model Notification {
   projectId   String?
   project     Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
   inviteRole  Role?    // Cargo oferecido no convite
+
+  @@index([userId, read, createdAt])
 }
 
 model Message {
@@ -268,4 +282,7 @@ model Message {
 
   receiverId String
   receiver   User     @relation("ReceivedMessages", fields: [receiverId], references: [id])
+
+  @@index([senderId, receiverId, createdAt])
+  @@index([receiverId, read])
 }

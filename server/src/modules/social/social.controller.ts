@@ -1,11 +1,12 @@
 import {
-  Controller, Post, Body, Param, UseGuards, Req, ValidationPipe, Get,
+  Controller, Post, Body, Param, UseGuards, Req, Get,
   NotFoundException, Patch, Delete, ForbiddenException, Query,
 } from '@nestjs/common';
 import { SocialService } from './social.service';
 import { CreatePostDto } from './dto/create-post.dto';
 import { CreateCommentDto } from './dto/create-comment.dto';
 import { UpdatePostDto } from './dto/update-post.dto';
+import { CommentVoteDto, PostVoteDto } from './dto/vote.dto';
 import { JwtGuard } from '../jwt/jwt.guard';
 import { PrismaService } from '../../prisma/prisma.service';
 
@@ -61,7 +62,15 @@ export class SocialController {
     if (!user) throw new NotFoundException('Usuário não encontrado');
 
     const posts = await this.prisma.post.findMany({
-      where: { authorId: user.id, deletedAt: null },
+      where: {
+        authorId: user.id,
+        deletedAt: null,
+        OR: [
+          { projectId: null },
+          { project: { isPublic: true } },
+          { project: { members: { some: { userId: req.user.id } } } },
+        ],
+      },
       orderBy: { createdAt: 'desc' },
       include: {
         author: { select: { id: true, name: true, username: true, avatarUrl: true } },
@@ -80,7 +89,7 @@ export class SocialController {
   }
 
   @Post('projects/:projectId/posts')
-  async createPost(@Param('projectId') projectId: string, @Body(ValidationPipe) dto: CreatePostDto, @Req() req: any) {
+  async createPost(@Param('projectId') projectId: string, @Body() dto: CreatePostDto, @Req() req: any) {
     return this.socialService.createPost(dto, req.user.id, projectId);
   }
 
@@ -92,26 +101,24 @@ export class SocialController {
   // --- 3. INTERAÇÕES (VOTOS E COMENTÁRIOS) ---
 
   @Post('vote')
-  async vote(@Body() body: { postId: string; value: number }, @Req() req: any) {
-    const safeValue = body.value > 0 ? 1 : -1;
-    return this.socialService.toggleVote(req.user.id, body.postId, { value: safeValue });
+  async vote(@Body() body: PostVoteDto, @Req() req: any) {
+    return this.socialService.toggleVote(req.user.id, body.postId, { value: body.value });
   }
 
   // NOVO: Votar em Comentário
   @Post('comments/vote')
-  async voteComment(@Body() body: { commentId: string; value: number }, @Req() req: any) {
-    const safeValue = body.value > 0 ? 1 : -1;
-    return this.socialService.toggleCommentVote(req.user.id, body.commentId, { value: safeValue });
+  async voteComment(@Body() body: CommentVoteDto, @Req() req: any) {
+    return this.socialService.toggleCommentVote(req.user.id, body.commentId, { value: body.value });
   }
 
   @Post('posts/:postId/comments')
-  async createComment(@Param('postId') postId: string, @Body(ValidationPipe) dto: CreateCommentDto, @Req() req: any) {
+  async createComment(@Param('postId') postId: string, @Body() dto: CreateCommentDto, @Req() req: any) {
     return this.socialService.createComment(req.user.id, postId, dto);
   }
 
   @Get('posts/:postId/comments')
-  async getComments(@Param('postId') postId: string) {
-    return this.socialService.getCommentsTree(postId);
+  async getComments(@Param('postId') postId: string, @Req() req: any) {
+    return this.socialService.getCommentsTree(postId, req.user.id);
   }
 
   // --- 4. CRUD POST ---
@@ -122,20 +129,18 @@ export class SocialController {
   }
 
   @Patch('posts/:postId')
-  async update(@Param('postId') postId: string, @Body(ValidationPipe) dto: UpdatePostDto, @Req() req: any) {
-    try { return await this.socialService.updatePost(req.user.id, postId, dto); } 
-    catch (error: any) { throw new ForbiddenException(error.message); }
+  async update(@Param('postId') postId: string, @Body() dto: UpdatePostDto, @Req() req: any) {
+    return this.socialService.updatePost(req.user.id, postId, dto);
   }
 
   @Delete('posts/:postId')
   async remove(@Param('postId') postId: string, @Req() req: any) {
-    try { return await this.socialService.removePost(req.user.id, postId); } 
-    catch (error: any) { throw new ForbiddenException(error.message); }
+    return this.socialService.removePost(req.user.id, postId);
   }
 
 // --- 5. BUSCA GLOBAL (USUÁRIOS E PROJETOS) ---
   @Get('search')
-  async searchGlobal(@Query('q') query: string) {
+  async searchGlobal(@Query('q') query: string, @Req() req: any) {
     if (!query) return { users: [], projects: [] };
 
     const users = await this.prisma.user.findMany({
@@ -151,12 +156,20 @@ export class SocialController {
 
     const projects = await this.prisma.project.findMany({
       where: {
-        OR: [
-          { name: { contains: query, mode: 'insensitive' } },
-          { slug: { contains: query, mode: 'insensitive' } },
-          // Se quiser buscar por tags também:
-          // { tags: { has: query.toLowerCase() } }
-        ]
+        AND: [
+          {
+            OR: [
+              { isPublic: true },
+              { members: { some: { userId: req.user.id } } },
+            ],
+          },
+          {
+            OR: [
+              { name: { contains: query, mode: 'insensitive' } },
+              { slug: { contains: query, mode: 'insensitive' } },
+            ],
+          },
+        ],
       },
       take: 5,
       select: { id: true, name: true, slug: true, avatarUrl: true, description: true }
