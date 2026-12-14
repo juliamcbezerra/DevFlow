@@ -68,8 +68,9 @@ model User {
   votes    Vote[]
 
   // Verificação
-  isVerified        Boolean   @default(false)
-  verificationToken String?   // Token para clicar no email de boas vindas
+  isVerified               Boolean   @default(false)
+  verificationToken        String?   // Token para clicar no email de boas vindas
+  verificationTokenExpires DateTime?
 
   // Onboarding
   onboardingCompleted Boolean @default(false)

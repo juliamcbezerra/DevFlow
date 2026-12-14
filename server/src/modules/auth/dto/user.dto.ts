@@ -118,6 +118,13 @@ export class VerifyEmailDto {
   token: string;
 }
 
+export class ResendVerificationDto {
+  @ApiProperty({ description: 'E-mail da conta não verificada', example: 'dev@devflow.com' })
+  @IsEmail()
+  @IsNotEmpty()
+  email: string;
+}
+
 export class ForgotPasswordDto {
   @ApiProperty({ description: 'E-mail da conta para recuperação', example: 'dev@devflow.com' })
   @IsEmail()

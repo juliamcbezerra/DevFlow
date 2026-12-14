@@ -1,12 +1,13 @@
 // server/src/auth/auth.controller.ts
 
-import { Controller, Post, Body, Res, Req, UseGuards } from '@nestjs/common';
+import { Controller, Get, Post, Body, Res, Req, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { AuthService } from 'src/modules/auth/auth.service';
 import {
   CreateUserDto,
   LoginSessionDto,
   VerifyEmailDto,
+  ResendVerificationDto,
   ForgotPasswordDto,
   ResetPasswordDto,
 } from 'src/modules/auth/dto/user.dto';
@@ -30,14 +31,32 @@ export class AuthController {
   }
 
   @UseGuards(JwtGuard)
+  @Get('me')
+  async getMe(@Req() req: any) {
+    return this.authService.getMe(req.user.id);
+  }
+
+  @UseGuards(JwtGuard)
   @Post('logout')
   async signOut(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
     return this.authService.signOut(req, res);
   }
 
+  @UseGuards(JwtGuard)
+  @Post('logout-all')
+  async signOutAll(@Req() req: any, @Res({ passthrough: true }) res: Response) {
+    return this.authService.signOutAll(req.user.id, res);
+  }
+
   @Post('verify-email')
   async verifyEmail(@Body() dto: VerifyEmailDto) {
     return this.authService.verifyEmail(dto.token);
+  }
+
+  @Throttle({ default: { limit: 3, ttl: 60_000 } })
+  @Post('resend-verification')
+  async resendVerification(@Body() dto: ResendVerificationDto) {
+    return this.authService.resendVerificationEmail(dto.email);
   }
 
   // ⭐ RENOMEADO: Rota para o frontend chamar no modal (ForgotPasswordModal)
