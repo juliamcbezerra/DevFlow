@@ -10,11 +10,13 @@ import { PostOptions } from "../components/feed/PostOptions";
 import { ProjectSidebar } from "../components/projects/ProjectSidebar"; 
 import { EditProjectModal } from "../components/projects/EditProjectModal";
 import { ProjectMembers } from "../components/projects/ProjectMembers";
+import { ConfirmModal } from "../components/ui/ConfirmModal";
 import api from "../services/api"; 
 import { motion, Variants } from "framer-motion";
+import { toast } from "sonner";
 import { 
     Loader2, MessageCircle, ArrowBigUp, ArrowBigDown, Settings, 
-    Share2, Users, ShieldCheck, Terminal, LogOut, UserPlus, X, Trash2
+    Share2, Users, ShieldCheck, Terminal, LogOut, UserPlus, X, Trash2, Lock
 } from "lucide-react";
 
 const postCardClass = "bg-zinc-900/60 backdrop-blur-md border border-zinc-800/80 rounded-2xl overflow-hidden hover:border-zinc-700/80 transition-all duration-300 shadow-sm hover:shadow-md hover:shadow-violet-900/5";
@@ -34,6 +36,8 @@ export default function ProjectPage() {
   const [showInviteModal, setShowInviteModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [showMembersModal, setShowMembersModal] = useState(false);
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [deletingProject, setDeletingProject] = useState(false);
   
   const [inviteUsername, setInviteUsername] = useState("");
   const [inviteRole, setInviteRole] = useState<'MEMBER' | 'ADMIN'>('MEMBER');
@@ -98,21 +102,24 @@ export default function ProjectPage() {
           console.error("Erro ao entrar/sair:", err);
           // 4. Se der erro, REVERTE para o estado anterior
           setProject(previousProjectState);
-          alert("Não foi possível realizar a ação. Tente novamente.");
+          toast.error("Não foi possível realizar a ação. Tente novamente.");
       }
   };
 
-  const handleDeleteProject = async () => {
+  const handleConfirmDeleteProject = async () => {
       if (!project) return;
-      if (!window.confirm("Tem certeza que deseja excluir este projeto? Esta ação não pode ser desfeita.")) return;
-      
+      setDeletingProject(true);
       try {
           await projectService.delete(project.id);
+          setShowDeleteModal(false);
+          toast.success("Projeto excluído.");
           navigate('/feed');
       } catch (err: any) {
           console.error("Erro ao deletar projeto:", err);
           const errorMsg = err.response?.data?.message || "Erro ao excluir projeto";
-          alert(errorMsg);
+          toast.error(errorMsg);
+      } finally {
+          setDeletingProject(false);
       }
   };
 
@@ -124,8 +131,8 @@ export default function ProjectPage() {
           await api.post(`/projects/${project.id}/invite`, { username: inviteUsername, role: inviteRole });
           setShowInviteModal(false);
           setInviteUsername("");
-          alert("Convite enviado!");
-      } catch (err) { alert("Erro ao convidar (Usuário não existe ou já é membro)"); }
+          toast.success("Convite enviado!");
+      } catch (err: any) { toast.error(err?.response?.data?.message || "Erro ao convidar (Usuário não existe ou já é membro)"); }
       finally { setInviting(false); }
   };
 
@@ -140,6 +147,10 @@ export default function ProjectPage() {
           ...prev,
           _count: { ...prev._count, posts: Math.max(0, prev._count.posts - 1) }
       } : null);
+  };
+
+  const handleEditPost = (updated: { id: string; content: string }) => {
+      setPosts(prev => prev.map(p => p.id === updated.id ? { ...p, content: updated.content } : p));
   };
 
   const votePost = async (e: React.MouseEvent, postId: string, intent: number) => {
@@ -265,6 +276,12 @@ export default function ProjectPage() {
                                             <ShieldCheck size={20} className="text-yellow-500 shrink-0" />
                                         </span>
                                     )}
+                                    {project.isPublic === false && (
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-zinc-800 border border-zinc-700 text-xs font-medium text-zinc-300 shrink-0">
+                                            <Lock size={12} className="text-amber-400" />
+                                            Privado
+                                        </span>
+                                    )}
                                 </h1>
                                 <p className="text-sm text-zinc-400 font-mono">c/{project.slug}</p>
                             </div>
@@ -287,7 +304,7 @@ export default function ProjectPage() {
                             )}                           
                             {project.myRole === 'OWNER' ? (
                                 <button 
-                                    onClick={handleDeleteProject} 
+                                    onClick={() => setShowDeleteModal(true)} 
                                     className={`px-6 py-2.5 rounded-xl font-bold text-xs transition-all shadow-lg flex items-center gap-2 bg-red-600/20 border border-red-500/50 text-red-400 hover:bg-red-600/30 hover:border-red-500 hover:text-red-300`}
                                 >
                                     <Trash2 size={14}/> Excluir Projeto
@@ -372,7 +389,13 @@ export default function ProjectPage() {
                                         <span>•</span>
                                         <span>{formatDate(post.createdAt)}</span>
                                     </div>
-                                    <PostOptions postId={post.id} authorId={post.author.id} onDeleteSuccess={handleDeletePost} />
+                                    <PostOptions
+                                        postId={post.id}
+                                        authorId={post.author.id}
+                                        initialContent={post.content}
+                                        onDeleteSuccess={handleDeletePost}
+                                        onEditSuccess={handleEditPost}
+                                    />
                                 </div>
                                 
                                 <div className="mb-3 text-sm relative max-h-[300px] overflow-hidden mask-linear-fade">
@@ -468,6 +491,17 @@ export default function ProjectPage() {
                 _count: { ...prev._count, members: Math.max(0, prev._count.members - 1) }
             }) : null);
         }}
+    />
+    {/* MODAL DE EXCLUSÃO DE PROJETO */}
+    <ConfirmModal
+        isOpen={showDeleteModal}
+        onClose={() => setShowDeleteModal(false)}
+        onConfirm={handleConfirmDeleteProject}
+        title="Excluir Projeto?"
+        description="Tem certeza que deseja excluir este projeto? Esta ação não pode ser desfeita e removerá posts e membros."
+        confirmText="Sim, excluir"
+        isDestructive={true}
+        isLoading={deletingProject}
     />
     </AppShell>
   );

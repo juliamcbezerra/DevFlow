@@ -26,6 +26,7 @@ export class ProjectService {
           tags: dto.tags || [],
           avatarUrl: dto.avatarUrl,
           bannerUrl: dto.bannerUrl,
+          isPublic: dto.isPublic ?? true,
           ownerId: userId,
           members: { create: { userId: userId, role: 'OWNER' } }
         },

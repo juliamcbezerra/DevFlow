@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { X, Loader2, Save } from "lucide-react";
+import { X, Loader2, Save, Globe, Lock } from "lucide-react";
+import { toast } from "sonner";
 import { projectService } from "../../services/projectService";
 import { ImagePickerModal } from "../ui/ImagePickerModal";
 import { ImageInput } from "../ui/ImageInput";
@@ -20,6 +21,7 @@ export function EditProjectModal({ project, onClose, onUpdateSuccess }: EditProj
   const [description, setDescription] = useState(project.description || "");
   const [avatarUrl, setAvatarUrl] = useState(project.avatarUrl || "");
   const [bannerUrl, setBannerUrl] = useState(project.bannerUrl || "");
+  const [isPublic, setIsPublic] = useState<boolean>(project.isPublic ?? true);
   
   // Tags
   const [tags, setTags] = useState<string[]>(project.tags || []);
@@ -67,14 +69,16 @@ export function EditProjectModal({ project, onClose, onUpdateSuccess }: EditProj
         description,
         avatarUrl,
         bannerUrl,
-        tags
+        tags,
+        isPublic
       });
 
+      toast.success("Projeto atualizado!");
       onUpdateSuccess(updated);
       onClose();
     } catch (error: any) {
       console.error(error);
-      alert("Erro ao editar projeto.");
+      toast.error(error?.response?.data?.message || "Erro ao editar projeto.");
     } finally {
       setLoading(false);
     }
@@ -91,7 +95,12 @@ export function EditProjectModal({ project, onClose, onUpdateSuccess }: EditProj
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="edit-project-title"
+    >
       <motion.div 
         variants={modalVariant}
         initial="hidden"
@@ -103,10 +112,10 @@ export function EditProjectModal({ project, onClose, onUpdateSuccess }: EditProj
         {/* HEADER */}
         <div className="flex justify-between items-center p-6 border-b border-zinc-800 shrink-0">
           <div>
-            <h2 className="text-xl font-bold text-white">Editar Projeto</h2>
+            <h2 id="edit-project-title" className="text-xl font-bold text-white">Editar Projeto</h2>
             <p className="text-sm text-zinc-400">Atualize as informações visuais e dados.</p>
           </div>
-          <button onClick={onClose} className="text-zinc-500 hover:text-white transition-colors p-1 hover:bg-zinc-800 rounded">
+          <button type="button" aria-label="Fechar" onClick={onClose} className="text-zinc-500 hover:text-white transition-colors p-1 hover:bg-zinc-800 rounded">
             <X size={24} />
           </button>
         </div>
@@ -181,6 +190,35 @@ export function EditProjectModal({ project, onClose, onUpdateSuccess }: EditProj
                 onChange={(e) => setDescription(e.target.value)}
                 className="w-full bg-zinc-950/50 p-3 rounded-xl border border-zinc-800 focus:border-violet-500/50 transition-colors text-sm text-white focus:outline-none resize-none h-24"
               />
+            </div>
+
+            {/* Visibilidade */}
+            <div className="space-y-2">
+              <label className="text-xs font-bold text-zinc-500 uppercase">Visibilidade</label>
+              <div className="grid grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => setIsPublic(true)}
+                  className={`p-3 rounded-xl border text-left transition-all flex items-start gap-2.5 ${isPublic ? 'bg-violet-600/15 border-violet-500 text-white' : 'bg-zinc-950/50 border-zinc-800 text-zinc-400 hover:border-zinc-700'}`}
+                >
+                  <Globe size={18} className={isPublic ? 'text-violet-400 mt-0.5 shrink-0' : 'text-zinc-500 mt-0.5 shrink-0'} />
+                  <div>
+                    <div className="text-sm font-bold">Público</div>
+                    <div className="text-[11px] text-zinc-400">Visível para toda a comunidade</div>
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsPublic(false)}
+                  className={`p-3 rounded-xl border text-left transition-all flex items-start gap-2.5 ${!isPublic ? 'bg-amber-500/10 border-amber-500 text-white' : 'bg-zinc-950/50 border-zinc-800 text-zinc-400 hover:border-zinc-700'}`}
+                >
+                  <Lock size={18} className={!isPublic ? 'text-amber-400 mt-0.5 shrink-0' : 'text-zinc-500 mt-0.5 shrink-0'} />
+                  <div>
+                    <div className="text-sm font-bold">Privado</div>
+                    <div className="text-[11px] text-zinc-400">Acesso apenas para membros</div>
+                  </div>
+                </button>
+              </div>
             </div>
 
             {/* Tags */}

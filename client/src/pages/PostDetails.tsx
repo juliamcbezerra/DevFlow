@@ -106,6 +106,10 @@ export default function PostDetailsPage() {
       }
   };
 
+  const handleEditSuccess = (updated: { id: string; content: string }) => {
+      setPost((prev: any) => prev ? { ...prev, content: updated.content } : prev);
+  };
+
   const handleBottomShare = async () => {
       try {
         await navigator.clipboard.writeText(`${window.location.origin}/post/${post.id}`);
@@ -184,7 +188,9 @@ export default function PostDetailsPage() {
                             <PostOptions 
                                 postId={post.id} 
                                 authorId={post.author.id} 
+                                initialContent={post.content}
                                 onDeleteSuccess={handleDeleteSuccess} 
+                                onEditSuccess={handleEditSuccess}
                             />
                         </div>
                     </div>
