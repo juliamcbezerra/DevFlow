@@ -1,8 +1,9 @@
-import { Navigate, Outlet } from 'react-router-dom';
+import { Navigate, Outlet, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 
 export function PrivateRoute() {
   const { user, isAuthenticated, loading } = useAuth();
+  const location = useLocation();
 
   if (loading) {
     // Um loading simples enquanto verifica o token
@@ -21,7 +22,7 @@ export function PrivateRoute() {
   // 2. Se está autenticado, mas NÃO completou o Onboarding, 
   // SEMPRE manda para a rota de Onboarding (a menos que já esteja lá).
   if (user && !user.onboardingCompleted) {
-      if (window.location.pathname !== '/onboarding') {
+      if (location.pathname !== '/onboarding') {
           return <Navigate to="/onboarding" replace />;
       }
       // Se a rota for /onboarding e o onboarding não foi concluído, 

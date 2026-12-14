@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useParams, useNavigate, Link } from "react-router-dom";
 import { AppShell } from "../components/layout/AppShell";
 import { Sidebar } from "../components/layout/Sidebar";
@@ -37,20 +37,36 @@ export default function ProjectPage() {
   
   const [inviteUsername, setInviteUsername] = useState("");
   const [inviteRole, setInviteRole] = useState<'MEMBER' | 'ADMIN'>('MEMBER');
+  const [copiedPostId, setCopiedPostId] = useState<string | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!id) return;
+    let cancelled = false;
     async function loadData() {
         try {
             setLoading(true);
             const projData = await projectService.getById(id!);
+            if (cancelled) return;
             setProject(projData);
             const { data: postsData } = await api.get(`/social/projects/${projData.id}/posts`);
-            setPosts(postsData);
-        } catch (error) { console.error(error); } 
-        finally { setLoading(false); }
+            if (!cancelled) setPosts(postsData);
+        } catch (error) {
+            if (!cancelled) console.error(error);
+        } finally {
+            if (!cancelled) setLoading(false);
+        }
     }
     loadData();
+    return () => {
+      cancelled = true;
+    };
   }, [id]);
 
   // --- LÓGICA OTIMISTA DE ENTRAR/SAIR ---
@@ -114,7 +130,7 @@ export default function ProjectPage() {
   };
 
   const handleNewPost = (newPost: any) => { 
-      setPosts([newPost, ...posts]); 
+      setPosts(prev => [newPost, ...prev]); 
       setProject((prev: any) => prev ? { ...prev, _count: { ...prev._count, posts: prev._count.posts + 1 } } : null);
   };
 
@@ -128,6 +144,12 @@ export default function ProjectPage() {
 
   const votePost = async (e: React.MouseEvent, postId: string, intent: number) => {
     e.stopPropagation();
+    const target = posts.find(p => p.id === postId);
+    if (!target) return;
+
+    const previousUserVote = target.userVote || 0;
+    const previousVotes = target._count?.votes || 0;
+
     setPosts(prev => prev.map(p => {
        if (p.id !== postId) return p;
        const currentVote = p.userVote || 0;
@@ -151,9 +173,31 @@ export default function ProjectPage() {
            _count: { ...p._count, votes: p._count.votes + scoreDelta }
        };
     }));
-    await api.post('/social/vote', { postId, value: intent });
+
+    try {
+      await api.post('/social/vote', { postId, value: intent });
+    } catch (error) {
+      console.error("Erro ao votar no post:", error);
+      setPosts(prev => prev.map(p => (
+        p.id === postId
+          ? { ...p, userVote: previousUserVote, _count: { ...p._count, votes: previousVotes } }
+          : p
+      )));
+    }
   };
   
+  const handleSharePost = async (e: React.MouseEvent, postId: string) => {
+    e.stopPropagation();
+    try {
+      await navigator.clipboard.writeText(`${window.location.origin}/post/${postId}`);
+      setCopiedPostId(postId);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopiedPostId(null), 2000);
+    } catch (error) {
+      console.error("Erro ao copiar link:", error);
+    }
+  };
+
   const formatDate = (dateString: string) => {
     try { return new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(dateString)); } catch (e) { return ""; }
   };
@@ -211,7 +255,7 @@ export default function ProjectPage() {
                                 transition={{ delay: 0.2, type: "spring" }}
                                 className="w-24 h-24 rounded-2xl bg-zinc-950 border-4 border-zinc-950 flex items-center justify-center text-4xl shadow-xl overflow-hidden relative shrink-0"
                             >
-                                {project.avatarUrl ? <img src={project.avatarUrl} className="w-full h-full object-cover"/> : <span className="font-bold text-white">{project.name[0]}</span>}
+                                {project.avatarUrl ? <img src={project.avatarUrl} alt={project.name} className="w-full h-full object-cover"/> : <span className="font-bold text-white">{project.name[0]}</span>}
                             </motion.div>
                             <div className="mb-1 min-w-0">
                                 <h1 className="text-3xl font-bold text-white flex items-center gap-2 truncate">
@@ -309,11 +353,11 @@ export default function ProjectPage() {
                     <article key={post.id} className={postCardClass}>
                         <div className="flex h-full">
                             <div className="w-12 bg-zinc-950/30 flex flex-col items-center py-3 border-r border-zinc-800/50 gap-1 shrink-0">
-                                <button onClick={(e) => votePost(e, post.id, 1)} className={`p-1 rounded transition-all active:scale-90 ${post.userVote === 1 ? 'text-orange-500 bg-orange-500/10' : 'text-zinc-500 hover:text-orange-500 hover:bg-zinc-800/50'}`}>
+                                <button aria-label="Votar positivamente" onClick={(e) => votePost(e, post.id, 1)} className={`p-1 rounded transition-all active:scale-90 ${post.userVote === 1 ? 'text-orange-500 bg-orange-500/10' : 'text-zinc-500 hover:text-orange-500 hover:bg-zinc-800/50'}`}>
                                     <ArrowBigUp size={24} strokeWidth={2} className={post.userVote === 1 ? 'fill-orange-500/20' : ''} />
                                 </button>
                                 <span className={`font-bold text-sm my-1 ${post.userVote !== 0 ? (post.userVote === 1 ? 'text-orange-500' : 'text-violet-500') : 'text-zinc-200'}`}>{post._count?.votes || 0}</span>
-                                <button onClick={(e) => votePost(e, post.id, -1)} className={`p-1 rounded transition-all active:scale-90 ${post.userVote === -1 ? 'text-violet-500 bg-violet-500/10' : 'text-zinc-500 hover:text-violet-500 hover:bg-zinc-800/50'}`}>
+                                <button aria-label="Votar negativamente" onClick={(e) => votePost(e, post.id, -1)} className={`p-1 rounded transition-all active:scale-90 ${post.userVote === -1 ? 'text-violet-500 bg-violet-500/10' : 'text-zinc-500 hover:text-violet-500 hover:bg-zinc-800/50'}`}>
                                     <ArrowBigDown size={24} strokeWidth={2} className={post.userVote === -1 ? 'fill-violet-500/20' : ''} />
                                 </button>
                             </div>
@@ -322,7 +366,7 @@ export default function ProjectPage() {
                                 <div className="flex items-start justify-between mb-2 text-xs text-zinc-500">
                                     <div className="flex items-center gap-2">
                                         <Link to={`/profile/${post.author.username}`} onClick={e => e.stopPropagation()} className="flex items-center gap-2 group">
-                                            <img src={post.author.avatarUrl || `https://ui-avatars.com/api/?name=${post.author.name}`} className="w-5 h-5 rounded-full bg-zinc-800"/>
+                                            <img src={post.author.avatarUrl || `https://ui-avatars.com/api/?name=${encodeURIComponent(post.author.name)}`} alt={post.author.name} className="w-5 h-5 rounded-full bg-zinc-800"/>
                                             <span className="font-bold text-zinc-300 group-hover:text-white transition-colors">@{post.author.username}</span>
                                         </Link>
                                         <span>•</span>
@@ -337,7 +381,7 @@ export default function ProjectPage() {
                                 
                                 <div className="flex gap-4 text-zinc-500 text-xs font-bold pt-1">
                                     <button className="flex items-center gap-2 hover:bg-zinc-800/50 px-2 py-1 rounded transition-colors"><MessageCircle size={16}/> {post._count?.comments || 0} Comentários</button>
-                                    <button onClick={(e) => { e.stopPropagation(); }} className="flex items-center gap-2 hover:bg-zinc-800/50 px-2 py-1 rounded transition-colors"><Share2 size={16}/> Compartilhar</button>
+                                    <button onClick={(e) => handleSharePost(e, post.id)} className="flex items-center gap-2 hover:bg-zinc-800/50 px-2 py-1 rounded transition-colors"><Share2 size={16}/> {copiedPostId === post.id ? "Link copiado!" : "Compartilhar"}</button>
                                 </div>
                             </div>
                         </div>

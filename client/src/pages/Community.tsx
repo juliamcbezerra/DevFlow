@@ -15,18 +15,22 @@ export default function CommunityPage() {
 
   // Recarrega sempre que a URL mudar (clique na Sidebar)
   useEffect(() => {
+    let cancelled = false;
     async function loadData() {
         setLoading(true);
         try {
             const data = await userService.getAll(activeTab as 'foryou' | 'following');
-            setUsers(data);
+            if (!cancelled) setUsers(data);
         } catch (error) {
-            console.error(error);
+            if (!cancelled) console.error(error);
         } finally {
-            setLoading(false);
+            if (!cancelled) setLoading(false);
         }
     }
     loadData();
+    return () => {
+      cancelled = true;
+    };
   }, [activeTab]);
 
   const handleFollow = async (username: string) => {
@@ -80,7 +84,8 @@ export default function CommunityPage() {
                             {/* 2. AVATAR */}
                             <Link to={`/profile/${user.username}`} className="relative z-10 shrink-0">
                                 <img 
-                                    src={user.avatarUrl || `https://ui-avatars.com/api/?name=${user.name}&background=random`} 
+                                    src={user.avatarUrl || `https://ui-avatars.com/api/?name=${encodeURIComponent(user.name)}&background=random`} 
+                                    alt={user.name}
                                     className="w-24 h-24 rounded-full mb-3 object-cover ring-4 ring-zinc-950 shadow-2xl bg-zinc-900"
                                 />
                             </Link>

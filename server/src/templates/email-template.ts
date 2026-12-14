@@ -1,9 +1,25 @@
+const escapeHtml = (value: string): string =>
+  value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+
+const sanitizeHttpUrl = (value: string): string =>
+  /^https?:\/\//i.test(value) ? escapeHtml(value) : '#';
+
 export const getEmailTemplate = (
   title: string, 
   message: string, 
   highlight: string, // Pode ser um Link (Botão) ou um Código (Texto Grande)
   isCode: boolean = false // Define se renderiza botão ou código
-) => `
+) => {
+  const safeTitle = escapeHtml(title);
+  const safeMessage = escapeHtml(message);
+  const safeHighlight = isCode ? escapeHtml(highlight) : sanitizeHttpUrl(highlight);
+
+  return `
 <!DOCTYPE html>
 <html>
 <head>
@@ -56,15 +72,15 @@ export const getEmailTemplate = (
       <div class="logo">Dev<span>Flow</span></div>
     </div>
     <div class="content">
-      <h1>${title}</h1>
-      <p>${message}</p>
+      <h1>${safeTitle}</h1>
+      <p>${safeMessage}</p>
       
       ${isCode 
-        ? `<div class="code-box">${highlight}</div>` 
-        : `<a href="${highlight}" target="_blank" class="btn">Verificar E-mail</a>`
+        ? `<div class="code-box">${safeHighlight}</div>` 
+        : `<a href="${safeHighlight}" target="_blank" rel="noopener noreferrer" class="btn">Verificar E-mail</a>`
       }
       
-      ${!isCode ? `<p style="margin-top: 30px; font-size: 12px; color: #52525b;">Ou cole este link no navegador: <br/><span style="color:#71717a">${highlight}</span></p>` : ''}
+      ${!isCode ? `<p style="margin-top: 30px; font-size: 12px; color: #52525b;">Ou cole este link no navegador: <br/><span style="color:#71717a">${safeHighlight}</span></p>` : ''}
     </div>
     <div class="footer">
       <p style="margin:0">© 2025 DevFlow Security.<br>Enviado automaticamente, não responda.</p>
@@ -73,3 +89,4 @@ export const getEmailTemplate = (
 </body>
 </html>
 `;
+};

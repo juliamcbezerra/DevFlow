@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Link, useNavigate, useLocation } from "react-router-dom";
 import { 
     Search, Bell, LogOut, Settings, User, 
@@ -22,6 +22,11 @@ export function Navbar() {
   const [notifications, setNotifications] = useState<any[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [hasNewMessages, setHasNewMessages] = useState(false);
+  const pathnameRef = useRef(location.pathname);
+
+  useEffect(() => {
+    pathnameRef.current = location.pathname;
+  }, [location.pathname]);
 
   // 1. Load Data
   useEffect(() => {
@@ -44,7 +49,7 @@ export function Navbar() {
     };
 
     const handleMessage = (msg: any) => {
-        if (msg.senderId !== user.id && location.pathname !== '/chat') {
+        if (msg.senderId !== user.id && pathnameRef.current !== '/chat') {
             setHasNewMessages(true);
         }
     };
@@ -56,7 +61,7 @@ export function Navbar() {
         socket.off('notification', handleNotification);
         socket.off('receiveMessage', handleMessage);
     };
-  }, [socket, user, location.pathname]);
+  }, [socket, user]);
 
   useEffect(() => {
       if (location.pathname === '/chat') setHasNewMessages(false);
@@ -104,7 +109,7 @@ export function Navbar() {
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
-    if (searchQuery.trim()) navigate(`/search?q=${searchQuery}`);
+    if (searchQuery.trim()) navigate(`/search?q=${encodeURIComponent(searchQuery.trim())}`);
   };
 
   const dropdownVariants: Variants = {
@@ -250,8 +255,8 @@ export function Navbar() {
                                 <p className="text-xs text-zinc-500 truncate">@{user?.username}</p>
                             </div>
                             <div className="p-1.5 space-y-0.5 bg-zinc-950">
-                                <Link to={`/profile/${user?.username}`} className="flex items-center gap-2 px-3 py-2 text-sm text-zinc-300 hover:bg-zinc-900 rounded-lg transition-colors"><User size={16}/> Meu Perfil</Link>
-                                <Link to="/settings" className="flex items-center gap-2 px-3 py-2 text-sm text-zinc-300 hover:bg-zinc-900 rounded-lg transition-colors"><Settings size={16}/> Configurações</Link>
+                                <Link to={`/profile/${user?.username}`} onClick={() => setIsDropdownOpen(false)} className="flex items-center gap-2 px-3 py-2 text-sm text-zinc-300 hover:bg-zinc-900 rounded-lg transition-colors"><User size={16}/> Meu Perfil</Link>
+                                <Link to="/settings" onClick={() => setIsDropdownOpen(false)} className="flex items-center gap-2 px-3 py-2 text-sm text-zinc-300 hover:bg-zinc-900 rounded-lg transition-colors"><Settings size={16}/> Configurações</Link>
                             </div>
                             <div className="p-1.5 border-t border-zinc-800 bg-zinc-950">
                                 <button onClick={signOut} className="w-full flex items-center gap-2 px-3 py-2 text-sm text-red-400 hover:bg-red-500/10 rounded-lg transition-colors"><LogOut size={16} /> Sair</button>

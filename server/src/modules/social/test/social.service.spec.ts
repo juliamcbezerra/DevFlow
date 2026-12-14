@@ -1,25 +1,47 @@
-// server/src/modules/social/social.service.spec.ts
 import { Test, TestingModule } from '@nestjs/testing';
+import {
+  BadRequestException,
+  ForbiddenException,
+  NotFoundException,
+} from '@nestjs/common';
 import { SocialService } from '../social.service';
 import { FeedService } from '../feed.service';
 import { PrismaService } from 'src/prisma/prisma.service';
+import { NotificationService } from '../../notification/notification.service';
 
 describe('SocialService & FeedService', () => {
   let service: SocialService;
   let feed: FeedService;
   let prisma: any;
 
+  const notificationServiceMock = {
+    createAndSend: jest.fn(),
+  };
+
   beforeEach(async () => {
-    const prismaMock = {
+    jest.clearAllMocks();
+    const prismaMock: any = {
+      project: {
+        findUnique: jest.fn(),
+      },
+      member: {
+        findUnique: jest.fn(),
+        findMany: jest.fn(),
+      },
+      user: {
+        findUnique: jest.fn(),
+      },
       post: {
         create: jest.fn(),
         findMany: jest.fn(),
+        findFirst: jest.fn(),
         findUnique: jest.fn(),
         update: jest.fn(),
       },
       comment: {
         create: jest.fn(),
         findMany: jest.fn(),
+        findUnique: jest.fn(),
       },
       vote: {
         findUnique: jest.fn(),
@@ -27,7 +49,8 @@ describe('SocialService & FeedService', () => {
         update: jest.fn(),
         delete: jest.fn(),
       },
-      $queryRawUnsafe: jest.fn(),
+      $transaction: jest.fn(async (cb: (tx: any) => Promise<unknown>) => cb(prismaMock)),
+      $queryRaw: jest.fn(),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -35,302 +58,257 @@ describe('SocialService & FeedService', () => {
         SocialService,
         FeedService,
         { provide: PrismaService, useValue: prismaMock },
+        { provide: NotificationService, useValue: notificationServiceMock },
       ],
     }).compile();
 
     service = module.get(SocialService);
     feed = module.get(FeedService);
-    prisma = module.get(PrismaService) as any;
+    prisma = module.get(PrismaService);
   });
 
-  // -----------------------------------------
-  // createPost
-  // -----------------------------------------
-  it('createPost should call prisma.post.create and return created post', async () => {
-    const dto = {
-      title: 'Hello',
-      content: { blocks: [] },
-      type: undefined,
-      isPAP: false,
-    };
-    const userId = 'user-1';
-    const projectId = 'proj-1';
-    const mockPost = { id: 'post-1', title: dto.title, content: dto.content };
-
-    prisma.post.create.mockResolvedValue(mockPost);
-
-    const result = await service.createPost(dto as any, userId, projectId);
-
-    expect(prisma.post.create).toHaveBeenCalledWith({
-      data: {
-        title: dto.title,
-        content: dto.content,
-        type: dto.type,
-        isPAP: dto.isPAP || false,
-        author: { connect: { id: userId } },
-        project: { connect: { id: projectId } },
-      },
+  describe('createPost', () => {
+    it('should throw NotFoundException if project does not exist', async () => {
+      prisma.project.findUnique.mockResolvedValue(null);
+      await expect(
+        service.createPost({ title: 'Hello', content: 'Body' } as any, 'user-1', 'proj-1'),
+      ).rejects.toThrow(NotFoundException);
     });
-    expect(result).toEqual(mockPost);
-  });
 
-  // -----------------------------------------
-  // findAllByProject
-  // -----------------------------------------
-  it('findAllByProject should query posts with ordering and includes', async () => {
-    const mockPosts = [{ id: 'p1' }, { id: 'p2' }];
-    prisma.post.findMany.mockResolvedValue(mockPosts);
+    it('should throw ForbiddenException if user is not a project member', async () => {
+      prisma.project.findUnique.mockResolvedValue({ id: 'proj-1' });
+      prisma.member.findUnique.mockResolvedValue(null);
+      await expect(
+        service.createPost({ title: 'Hello', content: 'Body' } as any, 'user-1', 'proj-1'),
+      ).rejects.toThrow(ForbiddenException);
+    });
 
-    const result = await service.findAllByProject('proj-1');
+    it('should create post when user is a member', async () => {
+      prisma.project.findUnique.mockResolvedValue({ id: 'proj-1' });
+      prisma.member.findUnique.mockResolvedValue({ id: 'm1' });
+      const mockPost = { id: 'post-1', title: 'Hello', content: 'Body' };
+      prisma.post.create.mockResolvedValue(mockPost);
 
-    expect(prisma.post.findMany).toHaveBeenCalledWith({
-      where: { projectId: 'proj-1', deletedAt: null },
-      orderBy: [
-        { isPAP: 'desc' },
-        { createdAt: 'desc' },
-      ],
-      include: {
-        author: {
-          select: { id: true, name: true, email: true },
+      const result = await service.createPost(
+        { title: 'Hello', content: 'Body' } as any,
+        'user-1',
+        'proj-1',
+      );
+
+      expect(prisma.post.create).toHaveBeenCalledWith({
+        data: {
+          title: 'Hello',
+          content: 'Body',
+          type: 'TEXT',
+          author: { connect: { id: 'user-1' } },
+          project: { connect: { id: 'proj-1' } },
         },
-        _count: { select: { comments: true, votes: true } },
-      },
+        include: { author: { select: { id: true, name: true, username: true, avatarUrl: true } } },
+      });
+      expect(result).toEqual(mockPost);
     });
-    expect(result).toEqual(mockPosts);
   });
 
-  // -----------------------------------------
-  // toggleVote - create new
-  // -----------------------------------------
-  it('toggleVote should create a vote if none exists', async () => {
-    prisma.vote.findUnique.mockResolvedValue(null);
-    prisma.vote.create.mockResolvedValue({ id: 'v1', value: 1, userId: 'u1', postId: 'p1' });
+  describe('findAllByProject', () => {
+    it('should forbid non-member on private project', async () => {
+      prisma.project.findUnique.mockResolvedValue({ id: 'proj-1', isPublic: false });
+      prisma.member.findUnique.mockResolvedValue(null);
 
-    const dto = { value: 1 };
-    const result = await service.toggleVote('u1', 'p1', dto);
-
-    expect(prisma.vote.findUnique).toHaveBeenCalledWith({
-      where: { userId_postId: { userId: 'u1', postId: 'p1' } },
-    });
-    expect(prisma.vote.create).toHaveBeenCalledWith({
-      data: { value: dto.value, userId: 'u1', postId: 'p1' },
-    });
-    expect(result).toEqual({ id: 'v1', value: 1, userId: 'u1', postId: 'p1' });
-  });
-
-  // -----------------------------------------
-  // toggleVote - update existing
-  // -----------------------------------------
-  it('toggleVote should update existing vote when value differs', async () => {
-    prisma.vote.findUnique.mockResolvedValue({ id: 'v1', value: 1 });
-    prisma.vote.update.mockResolvedValue({ id: 'v1', value: -1 });
-
-    const dto = { value: -1 };
-    const result = await service.toggleVote('u1', 'p1', dto);
-
-    expect(prisma.vote.update).toHaveBeenCalledWith({
-      where: { id: 'v1' },
-      data: { value: dto.value },
-    });
-    expect(result).toEqual({ id: 'v1', value: -1 });
-  });
-
-  // -----------------------------------------
-  // toggleVote - delete same value
-  // -----------------------------------------
-  it('toggleVote should delete existing vote when same value is sent', async () => {
-    prisma.vote.findUnique.mockResolvedValue({ id: 'v1', value: 1 });
-    prisma.vote.delete.mockResolvedValue({ id: 'v1' });
-
-    const dto = { value: 1 };
-    const result = await service.toggleVote('u1', 'p1', dto);
-
-    expect(prisma.vote.delete).toHaveBeenCalledWith({ where: { id: 'v1' } });
-    expect(result).toEqual({ id: 'v1' });
-  });
-
-  // -----------------------------------------
-  // createComment
-  // -----------------------------------------
-  it('createComment should create and return comment including author', async () => {
-    const dto = { content: 'hi' };
-    const userId = 'u1';
-    const postId = 'p1';
-    const mockComment = { id: 'c1', content: 'hi', author: { id: 'u1', name: 'User' } };
-
-    prisma.comment.create.mockResolvedValue(mockComment);
-
-    const result = await service.createComment(userId, postId, dto as any);
-
-    expect(prisma.comment.create).toHaveBeenCalledWith({
-      data: { content: dto.content, postId, authorId: userId },
-      include: { author: { select: { name: true, id: true } } },
-    });
-    expect(result).toEqual(mockComment);
-  });
-
-  // -----------------------------------------
-  // findCommentsByPost 
-  // -----------------------------------------
-  it('findCommentsByPost should return comments ordered asc', async () => {
-    const mock = [{ id: 'c1' }];
-    prisma.comment.findMany.mockResolvedValue(mock);
-
-    const result = await service.findCommentsByPost('p1');
-
-    expect(prisma.comment.findMany).toHaveBeenCalledWith({
-      where: { postId: 'p1' },
-      orderBy: { createdAt: 'asc' },
-      include: { author: { select: { name: true, id: true } } },
-    });
-    expect(result).toEqual(mock);
-  });
-
-  // -----------------------------------------
-  // getCommentsTree
-  // -----------------------------------------
-
-  it('getCommentsTree should return comments tree ordered asc', async () => {
-    const prismaMockReturn = [{
-      id: 'c1',
-      content: 'text',
-      createdAt: new Date('2025-11-23T00:27:41.112Z'),
-      parentId: null,
-      author: { id: 'u1', name: 'User' }
-    }];
-
-    const expected = [{
-      id: 'c1',
-      content: 'text',
-      createdAt: new Date('2025-11-23T00:27:41.112Z'),
-      author: { id: 'u1', name: 'User' },
-      replies: []
-    }];
-
-    prisma.comment.findMany.mockResolvedValue(prismaMockReturn);
-
-    const result = await service.getCommentsTree('p1');
-
-    expect(prisma.comment.findMany).toHaveBeenCalledWith({
-      where: { postId: 'p1' },
-      orderBy: { createdAt: 'asc' },
-      include: { author: { select: { name: true, id: true } } },
+      await expect(service.findAllByProject('proj-1', 'outsider')).rejects.toThrow(
+        ForbiddenException,
+      );
     });
 
-    expect(result).toEqual(expected);
-  });
+    it('should return posts with computed score and userVote', async () => {
+      prisma.project.findUnique.mockResolvedValue({ id: 'proj-1', isPublic: true });
+      prisma.post.findMany.mockResolvedValue([
+        {
+          id: 'p1',
+          votes: [
+            { userId: 'u1', value: 1 },
+            { userId: 'u2', value: 1 },
+          ],
+          _count: { comments: 3 },
+        },
+      ]);
 
-  // -----------------------------------------
-  // findPostById
-  // -----------------------------------------
-  it('findPostById should return post with counts and author', async () => {
-    const mockPost = { id: 'p1', authorId: 'u1' };
-    prisma.post.findUnique.mockResolvedValue(mockPost);
+      const result = await service.findAllByProject('proj-1', 'u1');
 
-    const result = await service.findPostById('p1');
-
-    expect(prisma.post.findUnique).toHaveBeenCalledWith({
-      where: { id: 'p1' },
-      include: {
-        author: { select: { id: true, name: true, email: true } },
-        _count: { select: { comments: true, votes: true } },
-      },
+      expect(result).toEqual([
+        {
+          id: 'p1',
+          userVote: 1,
+          _count: { comments: 3, votes: 2 },
+        },
+      ]);
     });
-    expect(result).toEqual(mockPost);
   });
 
-  // -----------------------------------------
-  // updatePost - success
-  // -----------------------------------------
-  it('updatePost should update when user is author', async () => {
-    prisma.post.findUnique.mockResolvedValue({ id: 'p1', authorId: 'u1' });
-    prisma.post.update.mockResolvedValue({ id: 'p1', title: 'updated' });
-
-    const result = await service.updatePost('u1', 'p1', { title: 'updated' } as any);
-
-    expect(prisma.post.findUnique).toHaveBeenCalledWith({ where: { id: 'p1' } });
-    expect(prisma.post.update).toHaveBeenCalledWith({
-      where: { id: 'p1' },
-      data: { title: 'updated', content: undefined },
+  describe('toggleVote', () => {
+    it('should throw NotFoundException if post is missing or deleted', async () => {
+      prisma.post.findFirst.mockResolvedValue(null);
+      await expect(service.toggleVote('u1', 'p1', { value: 1 })).rejects.toThrow(NotFoundException);
     });
-    expect(result).toEqual({ id: 'p1', title: 'updated' });
-  });
 
-  it('updatePost should throw when post not found', async () => {
-    prisma.post.findUnique.mockResolvedValue(null);
+    it('should create a vote inside transaction when none exists', async () => {
+      prisma.post.findFirst.mockResolvedValue({
+        id: 'p1',
+        authorId: 'author-2',
+        projectId: null,
+        project: null,
+      });
+      prisma.vote.findUnique.mockResolvedValue(null);
+      prisma.vote.create.mockResolvedValue({ id: 'v1' });
+      prisma.user.findUnique.mockResolvedValue({ name: 'Liker' });
 
-    await expect(service.updatePost('u1', 'missing', { title: 'x' } as any)).rejects.toThrow('Post não encontrado');
-  });
+      const result = await service.toggleVote('u1', 'p1', { value: 1 });
 
-  it('updatePost should throw when not author', async () => {
-    prisma.post.findUnique.mockResolvedValue({ id: 'p1', authorId: 'other' });
-
-    await expect(service.updatePost('u1', 'p1', { title: 'x' } as any)).rejects.toThrow('Você não tem permissão para editar este post');
-  });
-
-  // -----------------------------------------
-  // removePost - success & errors
-  // -----------------------------------------
-  it('removePost should soft-delete when author', async () => {
-    prisma.post.findUnique.mockResolvedValue({ id: 'p1', authorId: 'u1' });
-    prisma.post.update.mockResolvedValue({ id: 'p1', deletedAt: new Date() });
-
-    const result = await service.removePost('u1', 'p1');
-
-    expect(prisma.post.findUnique).toHaveBeenCalledWith({ where: { id: 'p1' } });
-    expect(prisma.post.update).toHaveBeenCalledWith({
-      where: { id: 'p1' },
-      data: { deletedAt: expect.any(Date) },
+      expect(prisma.vote.findUnique).toHaveBeenCalledWith({
+        where: { userId_postId: { userId: 'u1', postId: 'p1' } },
+      });
+      expect(prisma.vote.create).toHaveBeenCalledWith({
+        data: { value: 1, userId: 'u1', postId: 'p1' },
+      });
+      expect(notificationServiceMock.createAndSend).toHaveBeenCalled();
+      expect(result).toEqual({ success: true });
     });
-    expect(result).toEqual({ id: 'p1', deletedAt: expect.any(Date) });
+
+    it('should update vote when value differs and delete when same', async () => {
+      prisma.post.findFirst.mockResolvedValue({
+        id: 'p1',
+        authorId: 'u1',
+        projectId: null,
+        project: null,
+      });
+      prisma.vote.findUnique.mockResolvedValueOnce({ id: 'v1', value: 1 });
+      await service.toggleVote('u1', 'p1', { value: -1 });
+      expect(prisma.vote.update).toHaveBeenCalledWith({
+        where: { id: 'v1' },
+        data: { value: -1 },
+      });
+
+      prisma.vote.findUnique.mockResolvedValueOnce({ id: 'v1', value: 1 });
+      await service.toggleVote('u1', 'p1', { value: 1 });
+      expect(prisma.vote.delete).toHaveBeenCalledWith({ where: { id: 'v1' } });
+    });
   });
 
-  it('removePost should throw when not found', async () => {
-    prisma.post.findUnique.mockResolvedValue(null);
-    await expect(service.removePost('u1', 'missing')).rejects.toThrow('Post não encontrado');
+  describe('comments', () => {
+    it('createComment should reject parentId belonging to a different post', async () => {
+      prisma.post.findFirst.mockResolvedValue({
+        id: 'p1',
+        authorId: 'u2',
+        projectId: null,
+        project: null,
+      });
+      prisma.comment.findUnique.mockResolvedValue({ id: 'c-other', postId: 'p-other' });
+
+      await expect(
+        service.createComment('u1', 'p1', { content: 'hi', parentId: 'c-other' }),
+      ).rejects.toThrow(BadRequestException);
+    });
+
+    it('createComment should create comment and notify post author', async () => {
+      prisma.post.findFirst.mockResolvedValue({
+        id: 'p1',
+        authorId: 'u2',
+        projectId: null,
+        project: null,
+      });
+      const mockComment = {
+        id: 'c1',
+        content: 'hi',
+        author: { id: 'u1', name: 'User', username: 'user', avatarUrl: null },
+      };
+      prisma.comment.create.mockResolvedValue(mockComment);
+
+      const res = await service.createComment('u1', 'p1', { content: 'hi' });
+
+      expect(res).toEqual(mockComment);
+      expect(notificationServiceMock.createAndSend).toHaveBeenCalledWith(
+        'u2',
+        expect.stringContaining('comentou'),
+        'COMMENT',
+        'u1',
+      );
+    });
+
+    it('getCommentsTree should expose score and userVote without leaking votes array', async () => {
+      const createdAt = new Date('2025-11-23T00:27:41.112Z');
+      prisma.post.findFirst.mockResolvedValue({ id: 'p1', projectId: null, project: null });
+      prisma.comment.findMany.mockResolvedValue([
+        {
+          id: 'c1',
+          postId: 'p1',
+          content: 'text',
+          createdAt,
+          parentId: null,
+          author: { id: 'u1', name: 'User' },
+          votes: [
+            { userId: 'u1', value: 1 },
+            { userId: 'u2', value: -1 },
+          ],
+        },
+      ]);
+
+      const tree = await service.getCommentsTree('p1', 'u1');
+
+      expect(tree).toEqual([
+        {
+          id: 'c1',
+          postId: 'p1',
+          content: 'text',
+          createdAt,
+          author: { id: 'u1', name: 'User' },
+          score: 0,
+          userVote: 1,
+          replies: [],
+        },
+      ]);
+      expect(tree[0]).not.toHaveProperty('votes');
+    });
   });
 
-  it('removePost should throw when not author', async () => {
-    prisma.post.findUnique.mockResolvedValue({ id: 'p1', authorId: 'someone' });
-    await expect(service.removePost('u1', 'p1')).rejects.toThrow('Você não tem permissão para apagar este post');
+  describe('updatePost & removePost', () => {
+    it('should throw NotFoundException and ForbiddenException properly', async () => {
+      prisma.post.findFirst.mockResolvedValueOnce(null);
+      await expect(service.updatePost('u1', 'missing', { title: 'x' } as any)).rejects.toThrow(
+        NotFoundException,
+      );
+
+      prisma.post.findFirst.mockResolvedValueOnce({ id: 'p1', authorId: 'other' });
+      await expect(service.updatePost('u1', 'p1', { title: 'x' } as any)).rejects.toThrow(
+        ForbiddenException,
+      );
+
+      prisma.post.findFirst.mockResolvedValueOnce({ id: 'p1', authorId: 'someone' });
+      await expect(service.removePost('u1', 'p1')).rejects.toThrow(ForbiddenException);
+    });
+
+    it('should update and soft-delete when user is author', async () => {
+      prisma.post.findFirst.mockResolvedValue({ id: 'p1', authorId: 'u1' });
+      prisma.post.update.mockResolvedValue({ id: 'p1', title: 'updated' });
+
+      const updated = await service.updatePost('u1', 'p1', { title: 'updated' } as any);
+      expect(updated).toEqual({ id: 'p1', title: 'updated' });
+
+      await service.removePost('u1', 'p1');
+      expect(prisma.post.update).toHaveBeenCalledWith({
+        where: { id: 'p1' },
+        data: { deletedAt: expect.any(Date) },
+      });
+    });
   });
 
-  // ####################################################
-  // FeedService tests
-  // ####################################################
-  it('getFeed should return empty items when no rows', async () => {
-    prisma.$queryRawUnsafe.mockResolvedValue([]);
+  describe('FeedService', () => {
+    it('getFeed should query via $queryRaw and compute nextCursor accurately', async () => {
+      prisma.$queryRaw.mockResolvedValueOnce([]);
+      const empty = await feed.getFeed({ userId: 'u1', limit: 10, cursor: null });
+      expect(empty).toEqual({ items: [], nextCursor: null });
 
-    const res = await feed.getFeed({ userId: 'u1', limit: 10, cursor: null });
-
-    expect(prisma.$queryRawUnsafe).toHaveBeenCalled();
-    expect(res.items).toEqual([]);
-    expect(res.nextCursor).toBeNull();
-  });
-
-  it('getFeed should return items and nextCursor when more rows than limit', async () => {
-    // simulate DB returning 3 rows while limit is 2
-    prisma.$queryRawUnsafe.mockResolvedValue([{ id: 'a' }, { id: 'b' }, { id: 'c' }]);
-
-    const res = await feed.getFeed({ userId: 'u1', limit: 2, cursor: null });
-
-    // Because feed.getFeed slices logic expects result length === limit for nextCursor,
-    // in your implementation nextCursor is result[result.length -1].id only if length === limit.
-    // We'll assert items length equals full result returned by raw query in this mock context
-    expect(prisma.$queryRawUnsafe).toHaveBeenCalled();
-    expect(res.items).toEqual([{ id: 'a' }, { id: 'b' }, { id: 'c' }]);
-    // Given your earlier code, nextCursor will be null unless result.length === limit,
-    // but we want to assert presence (adapt assert to your actual implementation)
-    // For safety, just assert nextCursor is either string or null:
-    expect(res).toHaveProperty('nextCursor');
-  });
-
-  it('getFeed should accept cursor param and call raw query', async () => {
-    prisma.$queryRawUnsafe.mockResolvedValue([{ id: 'z' }]);
-
-    const res = await feed.getFeed({ userId: 'u1', limit: 1, cursor: 'lastid' });
-
-    expect(prisma.$queryRawUnsafe).toHaveBeenCalled();
-    expect(res.items).toEqual([{ id: 'z' }]);
+      prisma.$queryRaw.mockResolvedValueOnce([{ id: 'a' }, { id: 'b' }]);
+      const page = await feed.getFeed({ userId: 'u1', limit: 2, cursor: null });
+      expect(page).toEqual({ items: [{ id: 'a' }, { id: 'b' }], nextCursor: 'b' });
+    });
   });
 });

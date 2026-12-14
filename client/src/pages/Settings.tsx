@@ -94,11 +94,14 @@ export default function SettingsPage() {
     
     const [showDeleteModal, setShowDeleteModal] = useState(false);
     const [deletePassword, setDeletePassword] = useState("");
+    const [deleteError, setDeleteError] = useState<string | null>(null);
+    const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
-    // Função auxiliar para fechar e limpar o modal de exclusão (Mantido)
+    // Função auxiliar para fechar e limpar o modal de exclusão
     const closeDeleteModal = () => {
         setShowDeleteModal(false);
         setDeletePassword("");
+        setDeleteError(null);
     };
 
     // --- LÓGICA DE TAGS (Mantida) ---
@@ -130,85 +133,101 @@ export default function SettingsPage() {
         }
     };
 
-    // 1. SALVAR PERFIL (Alerts removidos, usando console.log/error)
+    // 1. SALVAR PERFIL
     const handleSaveProfile = async () => {
         setLoading(true);
+        setFeedback(null);
         try {
             const updatedUser = await userService.updateProfile(profileData);
             updateUser(updatedUser); 
-            console.log("Perfil atualizado com sucesso!"); // Substitui alert()
-        } catch (error) {
-            console.error("Erro ao atualizar o perfil.", error); // Substitui alert()
+            setFeedback({ type: 'success', message: 'Perfil atualizado com sucesso!' });
+        } catch (error: any) {
+            const msg = error?.response?.data?.message || 'Erro ao atualizar o perfil.';
+            setFeedback({ type: 'error', message: Array.isArray(msg) ? msg[0] : msg });
         } finally {
             setLoading(false);
         }
     };
 
-    // 2. RECUPERAÇÃO DE SENHA (Solicitar Código) (Alerts removidos, usando console.error)
+    // 2. RECUPERAÇÃO DE SENHA (Solicitar Código)
     const handleRequestCode = async () => {
-        if (!user?.email) return console.error("E-mail do usuário não disponível para redefinição."); // Substitui alert()
+        if (!user?.email) {
+            setFeedback({ type: 'error', message: 'E-mail do usuário não disponível para redefinição.' });
+            return;
+        }
         
         setLoading(true);
+        setFeedback(null);
         try {
             await api.post('/auth/forgot-password', { email: user.email }); 
-            
             setShowCodeSentModal(true); 
-
-        } catch (error) { 
-            console.error("Erro ao solicitar código. Verifique sua conexão ou tente novamente.", error); // Substitui alert()
+        } catch (error: any) { 
+            const msg = error?.response?.data?.message || 'Erro ao solicitar código. Tente novamente.';
+            setFeedback({ type: 'error', message: Array.isArray(msg) ? msg[0] : msg });
         } 
         finally { setLoading(false); }
     };
 
-    // 3. RECUPERAÇÃO DE SENHA (Confirmar Troca) (Alerts removidos, usando console.error)
+    // 3. RECUPERAÇÃO DE SENHA (Confirmar Troca)
     const handleConfirmPasswordChange = async () => {
-        if (resetData.newPassword !== resetData.confirmPassword) return console.error("As novas senhas não coincidem."); // Substitui alert()
+        if (resetData.newPassword.length < 8) {
+            setFeedback({ type: 'error', message: 'A nova senha deve ter pelo menos 8 caracteres.' });
+            return;
+        }
+        if (resetData.newPassword !== resetData.confirmPassword) {
+            setFeedback({ type: 'error', message: 'As novas senhas não coincidem.' });
+            return;
+        }
         
         setLoading(true);
+        setFeedback(null);
         try {
             await api.post('/auth/reset-password', {
                 email: user?.email,
-                code: resetData.code,
+                code: resetData.code.trim(),
                 newPassword: resetData.newPassword
             });
             
             setShowPasswordChangedModal(true);
 
         } catch (error: any) { 
-            console.error(error.response?.data?.message || "Erro ao trocar senha. Código inválido ou expirado.", error); // Substitui alert()
+            const msg = error.response?.data?.message || "Erro ao trocar senha. Código inválido ou expirado.";
+            setFeedback({ type: 'error', message: Array.isArray(msg) ? msg[0] : msg });
         } 
         finally { setLoading(false); }
     };
 
-    // Ação pós-confirmação do modal de senha alterada (Alert removido)
-    const handlePasswordChangedConfirmation = () => {
+    // Ação pós-confirmação do modal de senha alterada
+    const handlePasswordChangedConfirmation = async () => {
         setShowPasswordChangedModal(false);
-        signOut();
+        await signOut();
     };
 
 
-    // 4. DELETAR CONTA (Lógica atualizada para usar modal de sucesso)
+    // 4. DELETAR CONTA
     const handleDeleteAccount = async () => {
-        if (!deletePassword) return console.error("A senha deve ser informada para exclusão."); // Substitui alert()
+        if (!deletePassword.trim()) {
+            setDeleteError("Informe sua senha atual para confirmar a exclusão.");
+            return;
+        }
 
+        setDeleteError(null);
         try {
             await api.post('/users/me/delete', { password: deletePassword });
             
-            closeDeleteModal(); // Fecha o modal de input de senha
-            setShowDeleteSuccessModal(true); // Abre o modal de sucesso
-
-        } catch (error: any) { 
-            console.error("Senha incorreta. A exclusão foi cancelada.", error); // Substitui alert()
-            setDeletePassword(""); 
             closeDeleteModal();
+            setShowDeleteSuccessModal(true);
+        } catch (error: any) { 
+            const msg = error?.response?.data?.message || "Não foi possível excluir a conta. Verifique sua senha.";
+            setDeleteError(Array.isArray(msg) ? msg[0] : msg);
+            setDeletePassword("");
         }
     };
 
     // Ação pós-confirmação do modal de exclusão
-    const handleConfirmDelete = () => {
+    const handleConfirmDelete = async () => {
         setShowDeleteSuccessModal(false);
-        signOut();
-        navigate('/login');
+        await signOut();
     };
 
     return (
@@ -233,6 +252,21 @@ export default function SettingsPage() {
                         Salvar Alterações
                     </button>
                 </div>
+
+                {feedback && (
+                    <div
+                        className={`mb-6 rounded-2xl border px-4 py-3 text-sm font-medium flex items-center justify-between ${
+                            feedback.type === 'success'
+                                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                                : 'bg-red-500/10 border-red-500/30 text-red-300'
+                        }`}
+                    >
+                        <span>{feedback.message}</span>
+                        <button onClick={() => setFeedback(null)} className="ml-4 opacity-70 hover:opacity-100">
+                            <X size={16} />
+                        </button>
+                    </div>
+                )}
 
                 <div className="grid grid-cols-1 xl:grid-cols-3 gap-8">
                     
@@ -495,14 +529,22 @@ export default function SettingsPage() {
                     confirmText="Confirmar Exclusão"
                     isDestructive={true}
                     customContent={
-                        <input 
-                            type="password" 
-                            placeholder="Sua senha..." 
-                            className="w-full bg-zinc-950 px-4 py-3 rounded-xl border border-red-900/50 text-red-200 focus:outline-none shadow-2xl mt-4" 
-                            value={deletePassword} 
-                            onChange={e => setDeletePassword(e.target.value)} 
-                            autoFocus 
-                        />
+                        <div className="space-y-3 mt-4">
+                            <input 
+                                type="password" 
+                                placeholder="Sua senha..." 
+                                className="w-full bg-zinc-950 px-4 py-3 rounded-xl border border-red-900/50 text-red-200 focus:outline-none shadow-2xl" 
+                                value={deletePassword} 
+                                onChange={e => {
+                                    setDeletePassword(e.target.value);
+                                    if (deleteError) setDeleteError(null);
+                                }} 
+                                autoFocus 
+                            />
+                            {deleteError && (
+                                <p className="text-xs text-red-400 text-left">{deleteError}</p>
+                            )}
+                        </div>
                     }
                 />
                 

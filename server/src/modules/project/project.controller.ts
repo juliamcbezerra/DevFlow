@@ -3,7 +3,7 @@ import { ProjectService } from './project.service';
 import { JwtGuard } from '../jwt/jwt.guard';
 import { CreateProjectDto } from './dto/create-project.dto';
 import { UpdateProjectDto } from './dto/update-project.dto';
-import { Role } from '@prisma/client';
+import { AcceptInviteDto, InviteUserDto } from './dto/invite-user.dto';
 
 @UseGuards(JwtGuard)
 @Controller('projects')
@@ -21,8 +21,8 @@ export class ProjectController {
   }
 
   @Get('user/:username')
-  findByUser(@Param('username') username: string) {
-      return this.projectService.findAllByUser(username);
+  findByUser(@Param('username') username: string, @Req() req: any) {
+    return this.projectService.findAllByUser(username, req.user.id);
   }
 
   @Get(':id')
@@ -32,13 +32,13 @@ export class ProjectController {
 
   // Rotas de Convite
   @Post(':id/invite')
-  invite(@Param('id') id: string, @Body() body: { username: string; role: Role }, @Req() req: any) {
+  invite(@Param('id') id: string, @Body() body: InviteUserDto, @Req() req: any) {
     return this.projectService.inviteUser(id, req.user.id, body.username, body.role);
   }
 
   @Post(':id/accept-invite')
-  acceptInvite(@Param('id') id: string, @Body() body: { role: Role }, @Req() req: any) {
-    return this.projectService.acceptInvite(req.user.id, id, body.role);
+  acceptInvite(@Param('id') id: string, @Body() body: AcceptInviteDto, @Req() req: any) {
+    return this.projectService.acceptInvite(req.user.id, id, body.notificationId);
   }
 
   @Post(':id/join')
@@ -52,8 +52,8 @@ export class ProjectController {
   }
 
   @Get(':id/members')
-  getMembers(@Param('id') id: string) {
-    return this.projectService.getMembers(id);
+  getMembers(@Param('id') id: string, @Req() req: any) {
+    return this.projectService.getMembers(id, req.user.id);
   }
 
   @Delete(':id/members/:memberId')

@@ -1,10 +1,12 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 import { AppGateway } from '../../gateway/app.gateway';
-import { NotificationType } from '@prisma/client';
+import { NotificationType, Role } from '@prisma/client';
 
 @Injectable()
 export class NotificationService {
+  private readonly logger = new Logger(NotificationService.name);
+
   constructor(
     private prisma: PrismaService,
     private appGateway: AppGateway
@@ -16,9 +18,8 @@ export class NotificationService {
     type: NotificationType,
     triggerUserId?: string,
     projectId?: string,    
-    inviteRole?: 'ADMIN' | 'MEMBER' | 'OWNER' 
+    inviteRole?: Role 
   ) {
-
     // 1. Salva no Banco
     const notification = await this.prisma.notification.create({
       data: { 
@@ -27,17 +28,20 @@ export class NotificationService {
         type, 
         triggerUserId,
         projectId,
-        inviteRole: inviteRole as any 
+        inviteRole,
       },
       include: { 
           triggerUser: { select: { name: true, avatarUrl: true } },
-          project: { select: { name: true } } 
+          project: { select: { id: true, name: true, slug: true } } 
       }
     });
 
-    // 2. Envia via Socket
-    console.log(`🔔 [Notification] Enviando para user_${userId}`);
-    this.appGateway.server.to(`user_${userId}`).emit('notification', notification);
+    // 2. Envia via Socket (falha de WS não deve derrubar a operação principal)
+    try {
+      this.appGateway.server?.to(`user_${userId}`).emit('notification', notification);
+    } catch (error) {
+      this.logger.warn(`Falha ao emitir notificação WS para user_${userId}`, error as Error);
+    }
 
     return notification;
   }
@@ -48,7 +52,8 @@ export class NotificationService {
       orderBy: { createdAt: 'desc' },
       take: 20,
       include: {
-        triggerUser: { select: { name: true, avatarUrl: true, username: true } }
+        triggerUser: { select: { name: true, avatarUrl: true, username: true } },
+        project: { select: { id: true, name: true, slug: true } },
       }
     });
   }
@@ -62,15 +67,23 @@ export class NotificationService {
   }
 
   async markOneAsRead(userId: string, notificationId: string) {
-    return this.prisma.notification.update({
+    const result = await this.prisma.notification.updateMany({
       where: { id: notificationId, userId },
       data: { read: true }
     });
+    if (result.count === 0) {
+      throw new NotFoundException('Notificação não encontrada');
+    }
+    return { success: true };
   }
 
   async remove(userId: string, notificationId: string) {
-    return this.prisma.notification.delete({
+    const result = await this.prisma.notification.deleteMany({
       where: { id: notificationId, userId }
     });
+    if (result.count === 0) {
+      throw new NotFoundException('Notificação não encontrada');
+    }
+    return { success: true };
   }
 }

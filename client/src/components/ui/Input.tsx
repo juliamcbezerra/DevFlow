@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useId } from "react";
 
 // 1. Estendemos as props padrão do HTML (aceita type, placeholder, onChange, disabled, etc.)
 interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {
@@ -6,16 +6,20 @@ interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {
 }
 
 // 2. Exportação Nomeada (export function) para casar com o import do LoginForm
-export function Input({ label, className = "", ...props }: InputProps) {
+export function Input({ label, className = "", id, ...props }: InputProps) {
+  const generatedId = useId();
+  const inputId = id || generatedId;
+
   return (
     <div className="flex flex-col gap-2 w-full">
       {label && (
-        <label className="text-sm font-medium text-zinc-300">
+        <label htmlFor={inputId} className="text-sm font-medium text-zinc-300">
           {label}
         </label>
       )}
       
       <input
+        id={inputId}
         className={`
           w-full px-4 py-3 rounded-md
           bg-zinc-800 border border-zinc-700 text-zinc-100 

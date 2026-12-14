@@ -8,12 +8,14 @@ import { useImagePicker } from "../../hooks/useImagePicker";
 
 interface CreateProjectModalProps {
     onClose: () => void;
+    onCreated?: (project: any) => void;
 }
 
-export function CreateProjectModal({ onClose }: CreateProjectModalProps) {
+export function CreateProjectModal({ onClose, onCreated }: CreateProjectModalProps) {
     const navigate = useNavigate();
     const [step, setStep] = useState(1);
     const [loading, setLoading] = useState(false);
+    const [error, setError] = useState<string | null>(null);
 
     // Image Pickers
     const avatarPicker = useImagePicker({
@@ -52,15 +54,16 @@ export function CreateProjectModal({ onClose }: CreateProjectModalProps) {
 
     const handleSubmit = async () => {
         setLoading(true);
+        setError(null);
         try {
             // Processa as tags
             const tagsArray = formData.tags.split(',').map(t => t.trim()).filter(t => t !== "");
             
             // Monta o payload
             const payload = {
-                name: formData.name,
-                slug: formData.slug,
-                description: formData.description,
+                name: formData.name.trim(),
+                slug: formData.slug.trim(),
+                description: formData.description.trim() || undefined,
                 tags: tagsArray,
                 avatarUrl: formData.avatarUrl || undefined,
                 bannerUrl: formData.bannerUrl || undefined,
@@ -72,10 +75,12 @@ export function CreateProjectModal({ onClose }: CreateProjectModalProps) {
             };
 
             const { data } = await api.post('/projects/create', payload);
+            onCreated?.(data);
             onClose();
             navigate(`/projects/${data.slug}`);
-        } catch (error: any) {
-            alert(error.response?.data?.message || "Erro ao criar projeto.");
+        } catch (err: any) {
+            const msg = err?.response?.data?.message || "Erro ao criar projeto.";
+            setError(Array.isArray(msg) ? msg[0] : msg);
         } finally {
             setLoading(false);
         }
@@ -106,7 +111,7 @@ export function CreateProjectModal({ onClose }: CreateProjectModalProps) {
                 <div className="flex items-center bg-zinc-950 border border-zinc-800 rounded-xl px-3 text-zinc-500">
                     <span className="text-sm">devflow.com/projects/</span>
                     <input 
-                        value={formData.slug} onChange={e => setFormData({...formData, slug: e.target.value})}
+                        value={formData.slug} onChange={e => setFormData({...formData, slug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '')})}
                         className="flex-1 bg-transparent border-none text-white p-3 focus:ring-0"
                         placeholder="rocketseat-education"
                     />
@@ -243,7 +248,7 @@ export function CreateProjectModal({ onClose }: CreateProjectModalProps) {
     );
 
     return (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 backdrop-blur-sm p-4">
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-50 flex items-center justify-center bg-black/90 backdrop-blur-sm p-4">
             <div className="bg-zinc-900 border border-zinc-800 w-full max-w-lg rounded-2xl shadow-2xl flex flex-col max-h-[90vh]">
                 
                 {/* Header Modal */}
@@ -253,13 +258,18 @@ export function CreateProjectModal({ onClose }: CreateProjectModalProps) {
                             <div key={i} className={`h-2 w-8 rounded-full transition-colors ${step >= i ? 'bg-violet-500' : 'bg-zinc-800'}`}></div>
                         ))}
                     </div>
-                    <button onClick={onClose} className="text-zinc-500 hover:text-white transition-colors">
+                    <button onClick={onClose} aria-label="Fechar" className="text-zinc-500 hover:text-white transition-colors">
                         <X size={24} />
                     </button>
                 </div>
 
                 {/* Conteúdo Dinâmico */}
                 <div className="p-8 overflow-y-auto custom-scrollbar flex-1">
+                    {error && (
+                      <div className="mb-4 rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-2.5 text-xs text-red-300">
+                        {error}
+                      </div>
+                    )}
                     {step === 1 && renderStep1_Identity()}
                     {step === 2 && renderStep2_Details()}
                     {step === 3 && renderStep3_Visuals()}

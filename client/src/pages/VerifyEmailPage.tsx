@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useSearchParams, Link, useNavigate } from "react-router-dom";
 import { CheckCircle2, XCircle, Loader2, ArrowRight } from "lucide-react";
 import { motion } from "framer-motion";
@@ -10,33 +10,37 @@ export default function VerifyEmailPage() {
   const navigate = useNavigate();
 
   const [status, setStatus] = useState<'loading' | 'success' | 'error'>('loading');
-  const [errorMessage, setErrorMessage] = useState(''); // Estado para mensagem de erro específica
+  const [errorMessage, setErrorMessage] = useState('');
+  const attemptedTokenRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!token) {
-      // Se não houver token na URL
       setStatus('error');
       setErrorMessage("Link de verificação inválido ou incompleto. O token está faltando.");
       return;
     }
 
-    // Chama o backend para validar o token
+    if (attemptedTokenRef.current === token) return;
+    attemptedTokenRef.current = token;
+
+    let redirectTimer: ReturnType<typeof setTimeout> | undefined;
+
     api.post('/auth/verify-email', { token })
       .then(() => {
         setStatus('success');
-        // Redireciona para login após 3 segundos
-        setTimeout(() => navigate('/login'), 3000); 
+        redirectTimer = setTimeout(() => navigate('/login'), 3000);
       })
       .catch((err: any) => {
         console.error("Erro na verificação do e-mail:", err);
-        // Tenta obter uma mensagem de erro específica do backend
         const msg = err.response?.data?.message || 'O token expirou ou é inválido.';
         setErrorMessage(Array.isArray(msg) ? msg[0] : msg);
         setStatus('error');
       });
-      // A dependência 'navigate' foi removida do array para evitar loop desnecessário,
-      // pois ela é estável. Deixamos apenas 'token'.
-  }, [token]);
+
+    return () => {
+      if (redirectTimer) clearTimeout(redirectTimer);
+    };
+  }, [token, navigate]);
 
   // Função para reenviar o e-mail (se o token falhar)
   const handleResendVerification = async () => {

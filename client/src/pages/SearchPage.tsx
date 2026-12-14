@@ -13,20 +13,27 @@ export default function SearchPage() {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
+    let cancelled = false;
     async function doSearch() {
-      if (!query) return;
+      if (!query.trim()) {
+        setResults({ users: [], projects: [] });
+        setLoading(false);
+        return;
+      }
       setLoading(true);
       try {
-        // @ts-ignore
         const data = await searchService.search(query);
-        setResults(data);
+        if (!cancelled) setResults(data);
       } catch (error) {
-        console.error(error);
+        if (!cancelled) console.error(error);
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     }
     doSearch();
+    return () => {
+      cancelled = true;
+    };
   }, [query]);
 
   return (
@@ -70,7 +77,7 @@ export default function SearchPage() {
                     {results.projects.length > 0 ? (
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             {results.projects.map((proj: any) => (
-                                <Link key={proj.id} to={`/project/${proj.slug}`} className="flex items-center gap-4 p-4 rounded-2xl bg-zinc-900/40 border border-zinc-800 hover:border-cyan-500/50 hover:bg-zinc-900 transition-all group">
+                                <Link key={proj.id} to={`/projects/${proj.slug || proj.id}`} className="flex items-center gap-4 p-4 rounded-2xl bg-zinc-900/40 border border-zinc-800 hover:border-cyan-500/50 hover:bg-zinc-900 transition-all group">
                                     <div className="w-12 h-12 rounded-xl bg-zinc-950 flex items-center justify-center border border-zinc-800 group-hover:border-cyan-500/30">
                                         {proj.avatarUrl ? <img src={proj.avatarUrl} className="w-full h-full object-cover rounded-xl"/> : <span className="font-bold text-zinc-500">{proj.name[0]}</span>}
                                     </div>

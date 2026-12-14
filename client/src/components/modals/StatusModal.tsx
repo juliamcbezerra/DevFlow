@@ -1,6 +1,6 @@
 import { motion, AnimatePresence } from "framer-motion";
 import { CheckCircle2, XCircle, AlertTriangle } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 
 export type StatusType = 'success' | 'error' | 'warning';
 
@@ -13,14 +13,19 @@ interface StatusModalProps {
 }
 
 export function StatusModal({ isOpen, onClose, type, title, message }: StatusModalProps) {
-  
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
   // Fecha automaticamente após 3 segundos se for sucesso
   useEffect(() => {
     if (isOpen && type === 'success') {
-        const timer = setTimeout(onClose, 3000);
+        const timer = setTimeout(() => onCloseRef.current(), 3000);
         return () => clearTimeout(timer);
     }
-  }, [isOpen, type, onClose]);
+  }, [isOpen, type]);
 
   const config = {
     success: { icon: CheckCircle2, color: "text-green-500", bg: "bg-green-500/10", border: "border-green-500/20" },
@@ -34,7 +39,7 @@ export function StatusModal({ isOpen, onClose, type, title, message }: StatusMod
   return (
     <AnimatePresence>
       {isOpen && (
-        <div className="fixed inset-0 z-70 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
+        <div role="dialog" aria-modal="true" className="fixed inset-0 z-70 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
           <motion.div
             initial={{ opacity: 0, scale: 0.9, y: 20 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}

@@ -19,7 +19,7 @@ export class MailService {
   }
 
   async sendVerificationEmail(email: string, token: string) {
-    const link = `${process.env.FRONTEND_URL}/verify-email?token=${token}`;
+    const link = `${process.env.FRONTEND_URL}/verify-email?token=${encodeURIComponent(token)}`;
     const html = getEmailTemplate(
       'Bem-vindo ao DevFlow!',
       'Para garantir a segurança da comunidade, precisamos que você confirme seu endereço de e-mail clicando no botão abaixo.',
@@ -46,7 +46,7 @@ export class MailService {
     await this.transporter.sendMail({
       from: '"DevFlow Security" <contact.devflow@gmail.com>',
       to: email,
-      subject: `Seu código é: ${code} 🔒`,
+      subject: 'Código de recuperação de senha — DevFlow 🔒',
       html,
     });
   }

@@ -1,4 +1,4 @@
-import { Controller, Get, Param, UseGuards, Req } from '@nestjs/common';
+import { Controller, Get, Param, ParseUUIDPipe, Patch, Query, UseGuards, Req } from '@nestjs/common';
 import { JwtGuard } from '../jwt/jwt.guard';
 import { ChatService } from './chat.service';
 
@@ -13,7 +13,23 @@ export class ChatController {
   }
 
   @Get('messages/:otherUserId')
-  async getMessages(@Param('otherUserId') otherUserId: string, @Req() req: any) {
-    return this.chatService.getMessages(req.user.id, otherUserId);
+  async getMessages(
+    @Param('otherUserId', ParseUUIDPipe) otherUserId: string,
+    @Req() req: any,
+    @Query('limit') limit?: string,
+  ) {
+    return this.chatService.getMessages(
+      req.user.id,
+      otherUserId,
+      limit ? Number(limit) : 100,
+    );
+  }
+
+  @Patch('messages/:otherUserId/read')
+  async markAsRead(
+    @Param('otherUserId', ParseUUIDPipe) otherUserId: string,
+    @Req() req: any,
+  ) {
+    return this.chatService.markConversationRead(req.user.id, otherUserId);
   }
 }

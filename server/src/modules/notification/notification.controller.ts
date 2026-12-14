@@ -1,4 +1,4 @@
-import { Controller, Get, Patch, Delete, Param, UseGuards, Req } from '@nestjs/common';
+import { Controller, Get, Patch, Delete, Param, ParseUUIDPipe, UseGuards, Req } from '@nestjs/common';
 import { JwtGuard } from '../jwt/jwt.guard';
 import { NotificationService } from './notification.service';
 
@@ -18,12 +18,12 @@ export class NotificationController {
   }
 
   @Patch(':id/read') // Marca UMA como lida
-  markOneRead(@Param('id') id: string, @Req() req: any) {
+  markOneRead(@Param('id', ParseUUIDPipe) id: string, @Req() req: any) {
     return this.notificationService.markOneAsRead(req.user.id, id);
   }
 
   @Delete(':id') // Exclui UMA
-  remove(@Param('id') id: string, @Req() req: any) {
+  remove(@Param('id', ParseUUIDPipe) id: string, @Req() req: any) {
     return this.notificationService.remove(req.user.id, id);
   }
 }

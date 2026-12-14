@@ -82,7 +82,7 @@ export function AppRoutes() {
       </Route>
 
       {/* Rota de Catch-all / 404 */}
-      <Route path="*" element={<Navigate to="/login" replace />} />
+      <Route path="*" element={<Navigate to="/feed" replace />} />
     </Routes>
   );
 }

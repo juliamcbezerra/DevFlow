@@ -25,23 +25,31 @@ export default function PostDetailsPage() {
   const [isShareModalOpen, setIsShareModalOpen] = useState(false);
 
   useEffect(() => {
+    let cancelled = false;
     async function loadPostData() {
         if (!id) return;
         try {
             setLoading(true);
-            const { data: postData } = await api.get(`/social/posts/${id}`);
+            const [{ data: postData }, { data: commentsData }] = await Promise.all([
+              api.get(`/social/posts/${id}`),
+              api.get(`/social/posts/${id}/comments`),
+            ]);
+            if (cancelled) return;
             setPost(postData);
-
-            const { data: commentsData } = await api.get(`/social/posts/${id}/comments`);
             setComments(commentsData);
         } catch (error) {
-            console.error("Erro ao carregar post", error);
-            navigate('/feed');
+            if (!cancelled) {
+              console.error("Erro ao carregar post", error);
+              navigate('/feed');
+            }
         } finally {
-            setLoading(false);
+            if (!cancelled) setLoading(false);
         }
     }
     loadPostData();
+    return () => {
+      cancelled = true;
+    };
   }, [id, navigate]);
 
   const refreshComments = async () => {
@@ -55,14 +63,16 @@ export default function PostDetailsPage() {
 
   const votePost = async (value: number) => {
       if (!post) return;
-      const currentVote = post.userVote || 0;
+      const previousVote = post.userVote || 0;
+      const previousVotes = post._count?.votes || 0;
+
       let newVote = 0;
       let scoreDelta = 0;
 
-      if (currentVote === value) {
+      if (previousVote === value) {
           newVote = 0;
           scoreDelta = -value; 
-      } else if (currentVote === 0) {
+      } else if (previousVote === 0) {
           newVote = value;
           scoreDelta = value;
       } else {
@@ -75,7 +85,17 @@ export default function PostDetailsPage() {
           userVote: newVote,
           _count: { ...prev._count, votes: prev._count.votes + scoreDelta }
       }));
-      await api.post('/social/vote', { postId: post.id, value });
+
+      try {
+        await api.post('/social/vote', { postId: post.id, value });
+      } catch (error) {
+        console.error("Erro ao votar no post:", error);
+        setPost((prev: any) => prev ? ({
+          ...prev,
+          userVote: previousVote,
+          _count: { ...prev._count, votes: previousVotes }
+        }) : prev);
+      }
   };
 
   const handleDeleteSuccess = () => {
@@ -86,9 +106,13 @@ export default function PostDetailsPage() {
       }
   };
 
-  const handleBottomShare = () => {
-      navigator.clipboard.writeText(`${window.location.origin}/post/${post.id}`);
-      setIsShareModalOpen(true);
+  const handleBottomShare = async () => {
+      try {
+        await navigator.clipboard.writeText(`${window.location.origin}/post/${post.id}`);
+        setIsShareModalOpen(true);
+      } catch (error) {
+        console.error("Erro ao copiar link:", error);
+      }
   };
 
   const formatDate = (dateString: string) => {
@@ -114,13 +138,13 @@ export default function PostDetailsPage() {
                 
                 {/* Coluna Votos */}
                 <div className="w-14 bg-zinc-950/30 flex flex-col items-center py-4 border-r border-zinc-800/50 gap-2 shrink-0 rounded-l-2xl">
-                    <button onClick={() => votePost(1)} className={`p-1.5 rounded transition-all active:scale-90 ${post.userVote === 1 ? 'text-orange-500 bg-orange-500/10' : 'text-zinc-500 hover:text-orange-500 hover:bg-zinc-800/50'}`}>
+                    <button aria-label="Votar positivamente" onClick={() => votePost(1)} className={`p-1.5 rounded transition-all active:scale-90 ${post.userVote === 1 ? 'text-orange-500 bg-orange-500/10' : 'text-zinc-500 hover:text-orange-500 hover:bg-zinc-800/50'}`}>
                         <ArrowBigUp size={28} strokeWidth={2} className={post.userVote === 1 ? 'fill-orange-500/20' : ''} />
                     </button>
                     <span className={`font-bold text-lg my-1 ${post.userVote !== 0 ? (post.userVote === 1 ? 'text-orange-500' : 'text-violet-500') : 'text-zinc-200'}`}>
                         {post._count?.votes || 0}
                     </span>
-                    <button onClick={() => votePost(-1)} className={`p-1.5 rounded transition-all active:scale-90 ${post.userVote === -1 ? 'text-violet-500 bg-violet-500/10' : 'text-zinc-500 hover:text-violet-500 hover:bg-zinc-800/50'}`}>
+                    <button aria-label="Votar negativamente" onClick={() => votePost(-1)} className={`p-1.5 rounded transition-all active:scale-90 ${post.userVote === -1 ? 'text-violet-500 bg-violet-500/10' : 'text-zinc-500 hover:text-violet-500 hover:bg-zinc-800/50'}`}>
                         <ArrowBigDown size={28} strokeWidth={2} className={post.userVote === -1 ? 'fill-violet-500/20' : ''} />
                     </button>
                 </div>
@@ -132,7 +156,8 @@ export default function PostDetailsPage() {
                     <div className="flex items-start justify-between mb-6">
                         <div className="flex items-center gap-4">
                             <img 
-                                src={post.author.avatarUrl || `https://ui-avatars.com/api/?name=${post.author.name}&background=random`} 
+                                src={post.author.avatarUrl || `https://ui-avatars.com/api/?name=${encodeURIComponent(post.author.name)}&background=random`} 
+                                alt={post.author.name}
                                 className="w-10 h-10 rounded-full ring-2 ring-zinc-800 object-cover" 
                             />
                             <div>
@@ -192,7 +217,8 @@ export default function PostDetailsPage() {
             <div className="mb-8">
                 <div className="flex gap-4 items-start">
                     <img 
-                        src={user?.avatarUrl || `https://ui-avatars.com/api/?name=${user?.name}`} 
+                        src={user?.avatarUrl || `https://ui-avatars.com/api/?name=${encodeURIComponent(user?.name || 'User')}`} 
+                        alt={user?.name || 'Avatar'}
                         className="w-10 h-10 rounded-full object-cover ring-2 ring-zinc-800 shrink-0"
                     />
                     <CommentForm 

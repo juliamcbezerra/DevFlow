@@ -1,10 +1,12 @@
 // server/src/modules/user/user.controller.ts (Arquivo completo e corrigido)
 
-import { Body, Controller, Get, Param, Patch, Post, Req, UseGuards, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, Patch, Post, Req, Res, UseGuards, Query } from '@nestjs/common';
+import type { Response } from 'express';
 import { JwtGuard } from '../jwt/jwt.guard'; 
 import { UserService } from './user.service';
 import { UpdateInterestsDto } from './dto/update-interests.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
+import { DeleteAccountDto } from './dto/delete-account.dto';
 
 @UseGuards(JwtGuard)
 @Controller('users')
@@ -24,6 +26,15 @@ export class UserController {
   @Patch('me/onboarding')
   async finishOnboarding(@Body() dto: UpdateProfileDto, @Req() req: any) {
     return await this.userService.finishOnboarding(req.user.id, dto);
+  }
+
+  @Post('me/delete')
+  async deleteAccount(
+    @Body() dto: DeleteAccountDto,
+    @Req() req: any,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    return await this.userService.deleteAccount(req.user.id, dto.password, res);
   }
     
   @Get()

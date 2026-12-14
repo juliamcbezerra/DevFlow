@@ -31,19 +31,20 @@ export function ConfirmModal({
   customContent = null, 
 }: ConfirmModalProps) {
   
-  // Fechar ao apertar ESC
+  // Fechar ao apertar ESC (apenas quando aberto)
   useEffect(() => {
+    if (!isOpen) return;
     const handleEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', handleEsc);
     return () => window.removeEventListener('keydown', handleEsc);
-  }, [onClose]);
+  }, [isOpen, onClose]);
 
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-9999 flex items-center justify-center p-4">
+    <div role="dialog" aria-modal="true" className="fixed inset-0 z-9999 flex items-center justify-center p-4">
       
       {/* Overlay Escuro com Blur */}
       <div 
@@ -57,6 +58,7 @@ export function ConfirmModal({
         {/* Botão Fechar X */}
         <button 
           onClick={onClose} 
+          aria-label="Fechar"
           className="absolute top-4 right-4 text-zinc-500 hover:text-zinc-300 transition-colors"
         >
           <X size={20} />

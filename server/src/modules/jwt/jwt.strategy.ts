@@ -1,5 +1,6 @@
 // server/src/modules/auth/jwt/jwt.strategy.ts
 import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
 import { Request } from 'express';
@@ -7,46 +8,56 @@ import { PrismaService } from 'src/prisma/prisma.service';
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy) {
-  constructor(private prisma: PrismaService) {
+  constructor(
+    private prisma: PrismaService,
+    configService: ConfigService,
+  ) {
     super({
       jwtFromRequest: ExtractJwt.fromExtractors([
         (req: Request) => {
-          // 1. Extrai o token do cookie
           return req?.cookies?.access_token || null;
         },
       ]),
       ignoreExpiration: false,
-      secretOrKey: process.env.JWT_SECRET || 'defaultSecret',
-      passReqToCallback: true, // 2. Precisamos de passar o 'req' para o validate
+      secretOrKey: configService.getOrThrow<string>('JWT_SECRET'),
+      passReqToCallback: true,
     });
   }
 
-  async validate(req: Request, payload: any) {
-    // 3. Verifica se o utilizador do token existe
-    const user = await this.prisma.user.findUnique({
-      where: { id: payload.sub },
-    });
-
-    if (!user) {
-      throw new UnauthorizedException('Utilizador não encontrado');
+  async validate(req: Request, payload: { sub?: string; email?: string }) {
+    if (!payload?.sub || typeof payload.sub !== 'string') {
+      throw new UnauthorizedException('Token inválido');
     }
 
-    // Pega o token do cookie
-    const accessToken = req.cookies.access_token;
-    
-    // Procura uma sessão ativa no banco com este token
+    const user = await this.prisma.user.findUnique({
+      where: { id: payload.sub },
+      select: { id: true, email: true, isVerified: true },
+    });
+
+    if (!user || !user.isVerified) {
+      throw new UnauthorizedException('Utilizador não encontrado ou não verificado');
+    }
+
+    const accessToken = req.cookies?.access_token;
+    if (!accessToken || typeof accessToken !== 'string') {
+      throw new UnauthorizedException('Sessão ausente');
+    }
+
     const session = await this.prisma.session.findUnique({
       where: {
         sessionToken: accessToken,
       },
     });
 
-    if (!session) {
-      // Se não há sessão, o token não é mais válido (ex: o utilizador fez logout)
+    if (!session || session.userId !== user.id) {
       throw new UnauthorizedException('Sessão inválida ou expirada');
     }
 
-    // 5. Se tudo estiver correto, retorna os dados do utilizador
+    if (session.expires <= new Date()) {
+      await this.prisma.session.delete({ where: { id: session.id } }).catch(() => {});
+      throw new UnauthorizedException('Sessão expirada');
+    }
+
     return { id: user.id, email: user.email, sub: user.id };
   }
 }

@@ -1,6 +1,5 @@
 import { ReactNode } from "react";
-import { Navbar } from "./Navbar";
-import { motion, Variants } from "framer-motion"; // 1. Adicionado Variants no import
+import { motion, Variants } from "framer-motion";
 
 interface AppShellProps {
   children: ReactNode;
@@ -80,8 +79,6 @@ export function AppShell({ children }: AppShellProps) {
       </div>
 
       <div className="relative z-10 min-h-screen flex flex-col bg-black/10 backdrop-blur-[1px]"> {/* Leve blur no conteúdo para integrar */}
-        <Navbar />
-
         {/* CONTAINER PRINCIPAL */}
         <div className="flex justify-center w-full grow">
           <motion.main 

@@ -23,9 +23,9 @@ export function usePosts() {
     fetchPosts();
   }, [fetchPosts]);
 
-  const createPost = async (content: string) => {
+  const createPost = async (content: string, projectId: string) => {
     try {
-      const newPost = await postsService.create(content);
+      const newPost = await postsService.create(content, projectId);
       
       const postWithAuthor: Post = {
         ...newPost,
@@ -48,6 +48,9 @@ export function usePosts() {
 
   // --- FUNÇÃO QUE FALTAVA ---
   const votePost = async (postId: string, value: number) => {
+    const target = posts.find(p => p.id === postId);
+    const previousVotes = target?._count.votes || 0;
+
     // 1. Atualização Otimista (UI muda na hora)
     setPosts(currentPosts => currentPosts.map(post => {
         if (post.id === postId) {
@@ -67,7 +70,11 @@ export function usePosts() {
         await postsService.vote(postId, value);
     } catch (error) {
         console.error("Erro ao votar", error);
-        // Opcional: Reverter estado se der erro
+        setPosts(currentPosts => currentPosts.map(post => (
+          post.id === postId
+            ? { ...post, _count: { ...post._count, votes: previousVotes } }
+            : post
+        )));
     }
   };
 

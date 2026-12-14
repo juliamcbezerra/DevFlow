@@ -5,37 +5,36 @@ import { Sidebar } from "../components/layout/Sidebar";
 import { CreateProjectModal } from "../components/projects/CreateProjectModal";
 import { projectService, Project } from "../services/projectService";
 import { 
-    FolderGit2, Sparkles, CheckCircle2, Users, MessageSquare, 
+    FolderGit2, Sparkles, Users, MessageSquare, 
     Plus, ArrowRight 
 } from "lucide-react";
 
 export default function ProjectsPage() {
-  const [searchParams, setSearchParams] = useSearchParams();
-  const activeTab = searchParams.get('type') || 'foryou';
+  const [searchParams] = useSearchParams();
+  const activeTab = searchParams.get('type') === 'following' ? 'following' : 'foryou';
   
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
-  const [isModalOpen, setIsModalOpen] = useState(false); // Começa fechado
+  const [isModalOpen, setIsModalOpen] = useState(false);
 
   useEffect(() => {
+    let cancelled = false;
     async function loadData() {
         setLoading(true);
         try {
-            // @ts-ignore
-            const data = await projectService.getAll(activeTab as any);
-            setProjects(data);
+            const data = await projectService.getAll(activeTab);
+            if (!cancelled) setProjects(data);
         } catch (error) {
-            console.error(error);
+            if (!cancelled) console.error(error);
         } finally {
-            setLoading(false);
+            if (!cancelled) setLoading(false);
         }
     }
     loadData();
+    return () => {
+      cancelled = true;
+    };
   }, [activeTab]);
-
-  const handleTabChange = (type: string) => {
-      setSearchParams({ type });
-  };
 
   return (
     <AppShell>
@@ -80,7 +79,7 @@ export default function ProjectsPage() {
                             <Link to={`/projects/${project.slug || project.id}`} className="relative z-10 shrink-0">
                                 <div className="w-24 h-24 rounded-2xl mb-4 p-1 bg-zinc-950 shadow-2xl ring-1 ring-zinc-800 group-hover:ring-zinc-600 transition-all flex items-center justify-center">
                                     {project.avatarUrl ? (
-                                        <img src={project.avatarUrl} className="w-full h-full object-cover rounded-xl" />
+                                        <img src={project.avatarUrl} alt={project.name} className="w-full h-full object-cover rounded-xl" />
                                     ) : (
                                         <div className="w-full h-full bg-zinc-900 rounded-xl flex items-center justify-center text-3xl font-bold text-zinc-700 uppercase">
                                             {project.name[0]}

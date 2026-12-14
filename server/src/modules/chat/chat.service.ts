@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../../prisma/prisma.service';
 
 @Injectable()
@@ -7,55 +7,115 @@ export class ChatService {
 
   // 1. Salvar Mensagem (Chamado pelo Gateway)
   async saveMessage(senderId: string, receiverId: string, content: string) {
-    return this.prisma.message.create({
-      data: { senderId, receiverId, content },
-      include: {
-        sender: { select: { id: true, name: true, username: true, avatarUrl: true } }
-      }
-    });
-  }
+    if (senderId === receiverId) {
+      throw new BadRequestException('Não é possível enviar mensagem para si mesmo.');
+    }
 
-  // 2. Listar Conversas (Quem eu conversei?)
-  async getConversations(userId: string) {
-    // Busca mensagens onde sou remetente ou destinatário
-    const messages = await this.prisma.message.findMany({
-      where: { OR: [{ senderId: userId }, { receiverId: userId }] },
-      orderBy: { createdAt: 'desc' },
-      distinct: ['senderId', 'receiverId'], // Truque para pegar únicos (precisa refinar no JS)
+    const cleanContent = content?.trim();
+    if (!cleanContent || cleanContent.length > 4000) {
+      throw new BadRequestException('Mensagem inválida.');
+    }
+
+    const receiver = await this.prisma.user.findUnique({
+      where: { id: receiverId },
+      select: { id: true },
+    });
+    if (!receiver) {
+      throw new NotFoundException('Destinatário não encontrado.');
+    }
+
+    return this.prisma.message.create({
+      data: { senderId, receiverId, content: cleanContent },
       include: {
         sender: { select: { id: true, name: true, username: true, avatarUrl: true } },
-        receiver: { select: { id: true, name: true, username: true, avatarUrl: true } },
-      }
+      },
     });
-
-    // Lógica para filtrar apenas o "outro" usuário e a última mensagem
-    const conversations = new Map();
-    
-    messages.forEach(msg => {
-      const otherUser = msg.senderId === userId ? msg.receiver : msg.sender;
-      if (!conversations.has(otherUser.id)) {
-        conversations.set(otherUser.id, {
-          user: otherUser,
-          lastMessage: msg.content,
-          date: msg.createdAt,
-          read: msg.senderId === userId ? true : msg.read
-        });
-      }
-    });
-
-    return Array.from(conversations.values());
   }
 
-  // 3. Pegar Histórico com um Usuário Específico
-  async getMessages(userId: string, otherUserId: string) {
-    return this.prisma.message.findMany({
+  // 2. Listar Conversas (Última mensagem por contato via DISTINCT ON)
+  async getConversations(userId: string) {
+    const rows = await this.prisma.$queryRaw<
+      Array<{
+        otherId: string;
+        otherName: string;
+        otherUsername: string;
+        otherAvatarUrl: string | null;
+        lastMessage: string;
+        date: Date;
+        read: boolean;
+        senderId: string;
+      }>
+    >`
+      SELECT
+        sub."otherId",
+        u.name AS "otherName",
+        u.username AS "otherUsername",
+        u."avatarUrl" AS "otherAvatarUrl",
+        sub.content AS "lastMessage",
+        sub."createdAt" AS "date",
+        sub.read AS "read",
+        sub."senderId" AS "senderId"
+      FROM (
+        SELECT DISTINCT ON (
+          CASE WHEN m."senderId" = ${userId} THEN m."receiverId" ELSE m."senderId" END
+        )
+          CASE WHEN m."senderId" = ${userId} THEN m."receiverId" ELSE m."senderId" END AS "otherId",
+          m.content,
+          m."createdAt",
+          m.read,
+          m."senderId"
+        FROM "Message" m
+        WHERE m."senderId" = ${userId} OR m."receiverId" = ${userId}
+        ORDER BY
+          CASE WHEN m."senderId" = ${userId} THEN m."receiverId" ELSE m."senderId" END,
+          m."createdAt" DESC
+      ) sub
+      JOIN "User" u ON u.id = sub."otherId"
+      ORDER BY sub."createdAt" DESC
+      LIMIT 50;
+    `;
+
+    return rows.map((row) => ({
+      user: {
+        id: row.otherId,
+        name: row.otherName,
+        username: row.otherUsername,
+        avatarUrl: row.otherAvatarUrl ?? undefined,
+      },
+      lastMessage: row.lastMessage,
+      date: row.date,
+      read: row.senderId === userId ? true : row.read,
+    }));
+  }
+
+  // 3. Pegar Histórico com um Usuário Específico e marcar recebidas como lidas
+  async getMessages(userId: string, otherUserId: string, limit = 100) {
+    const safeLimit = Math.min(Math.max(Number(limit) || 100, 1), 200);
+
+    await this.prisma.message.updateMany({
+      where: { senderId: otherUserId, receiverId: userId, read: false },
+      data: { read: true },
+    });
+
+    const messages = await this.prisma.message.findMany({
       where: {
         OR: [
           { senderId: userId, receiverId: otherUserId },
-          { senderId: otherUserId, receiverId: userId }
-        ]
+          { senderId: otherUserId, receiverId: userId },
+        ],
       },
-      orderBy: { createdAt: 'asc' } // Do mais antigo para o mais novo (Chat style)
+      orderBy: { createdAt: 'desc' },
+      take: safeLimit,
     });
+
+    return messages.reverse();
+  }
+
+  async markConversationRead(userId: string, otherUserId: string) {
+    await this.prisma.message.updateMany({
+      where: { senderId: otherUserId, receiverId: userId, read: false },
+      data: { read: true },
+    });
+    return { success: true };
   }
 }

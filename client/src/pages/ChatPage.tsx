@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from "react";
-import { useLocation, useNavigate, Link } from "react-router-dom"; // Link Importado
+import { useLocation, useNavigate, Link } from "react-router-dom";
 import { AppShell } from "../components/layout/AppShell";
 import { Sidebar } from "../components/layout/Sidebar";
 import { useAuth } from "../context/AuthContext";
@@ -7,12 +7,12 @@ import { useSocket } from "../context/SocketContext";
 import { chatService, Conversation, Message } from "../services/chatService";
 import { 
     Send, Search, MessageSquare, Loader2, MoreVertical, 
-    Image as ImageIcon, Smile, ChevronLeft, Check, CheckCheck 
+    Smile, ChevronLeft, Check, CheckCheck 
 } from "lucide-react";
 
 export default function ChatPage() {
   const { user } = useAuth();
-  const { socket } = useSocket();
+  const { socket, isConnected } = useSocket();
   const location = useLocation();
   const navigate = useNavigate();
   
@@ -20,10 +20,26 @@ export default function ChatPage() {
   const [activeChat, setActiveChat] = useState<Conversation | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [newMessage, setNewMessage] = useState("");
+  const [searchTerm, setSearchTerm] = useState("");
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
   
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const activeChatIdRef = useRef<string | null>(null);
+  const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    activeChatIdRef.current = activeChat?.user.id ?? null;
+  }, [activeChat]);
+
+  useEffect(() => {
+    return () => {
+      if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+      if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
+    };
+  }, []);
 
   // --- 1. CARREGAR CONVERSAS ---
   useEffect(() => {
@@ -52,7 +68,7 @@ export default function ChatPage() {
                 });
                 setMessages([]); 
             }
-            window.history.replaceState({}, document.title);
+            navigate(location.pathname, { replace: true, state: null });
         }
       } catch (error) {
         console.error("Erro ao carregar conversas", error);
@@ -61,18 +77,17 @@ export default function ChatPage() {
       }
     }
     loadConversations();
-  }, [location.state]);
+  }, [location.state, location.pathname, navigate]);
 
   // --- 2. SOCKET: OUVIR MENSAGENS ---
   useEffect(() => {
     if (!socket) return;
 
     const handleReceiveMessage = (message: Message) => {
-      console.log("📨 Socket recebeu:", message);
-
-      const isActive = activeChat  
-        ?( message.senderId === activeChat.user.id || 
-        (message.senderId === user?.id && message.receiverId === activeChat.user.id))
+      const currentActiveId = activeChatIdRef.current;
+      const isActive = currentActiveId
+        ? message.senderId === currentActiveId ||
+          (message.senderId === user?.id && message.receiverId === currentActiveId)
         : false;
 
       if (isActive) {
@@ -83,41 +98,41 @@ export default function ChatPage() {
         scrollToBottom();
       }
 
-      // Atualiza Lista
+      let conversationExists = false;
       setConversations(prev => {
-        const exists = prev.some(c => c.user.id === message.senderId || c.user.id === message.receiverId);
-        if (exists) {
-             return prev.map(c => {
-                const isTarget = c.user.id === message.senderId || c.user.id === message.receiverId;
-                if (isTarget) {
-                    return { 
-                        ...c, 
-                        lastMessage: message.content, 
-                        date: message.createdAt,
-                        read: message.senderId === user?.id || isActive
-                    };
-                }
-                return c;
-            }).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-        } else {
-            if (message.senderId !== user?.id) {
-                chatService.getConversations().then(setConversations);
-            }
-            return prev;
-        }
+        conversationExists = prev.some(c => c.user.id === message.senderId || c.user.id === message.receiverId);
+        if (!conversationExists) return prev;
+
+        return prev.map(c => {
+          const isTarget = c.user.id === message.senderId || c.user.id === message.receiverId;
+          if (!isTarget) return c;
+          return {
+            ...c,
+            lastMessage: message.content,
+            date: message.createdAt,
+            read: message.senderId === user?.id || isActive,
+          };
+        }).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
       });
+
+      if (!conversationExists && message.senderId !== user?.id) {
+        chatService.getConversations().then(setConversations).catch(console.error);
+      }
     };
 
     socket.on('receiveMessage', handleReceiveMessage);
     return () => { socket.off('receiveMessage', handleReceiveMessage); };
-  }, [socket, activeChat, user]);
+  }, [socket, user]);
 
   // --- 3. AÇÕES ---
   const handleSelectChat = async (conversation: Conversation) => {
+      activeChatIdRef.current = conversation.user.id;
       setActiveChat(conversation);
       setMessages([]);
+      setSendError(null);
       try {
         const history = await chatService.getMessages(conversation.user.id);
+        if (activeChatIdRef.current !== conversation.user.id) return;
         setMessages(history);
         scrollToBottom();
       } catch (error) { console.error(error); }
@@ -125,9 +140,14 @@ export default function ChatPage() {
 
   const handleSendMessage = async (e: React.FormEvent) => {
       e.preventDefault();
-      if (!newMessage.trim() || !activeChat || !socket) return;
+      if (!newMessage.trim() || !activeChat) return;
+      if (!socket || !isConnected) {
+        setSendError("Conexão em tempo real indisponível. Aguarde reconectar para enviar.");
+        return;
+      }
 
-      const content = newMessage;
+      const content = newMessage.trim();
+      setSendError(null);
       setNewMessage("");
       setSending(true);
 
@@ -137,21 +157,35 @@ export default function ChatPage() {
               content: content
           });
 
-          // Se for chat novo, atualiza a lista após 1s
           const isNew = !conversations.some(c => c.user.id === activeChat.user.id);
           if (isNew) {
-              setTimeout(() => chatService.getConversations().then(setConversations), 1000);
+              if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
+              refreshTimerRef.current = setTimeout(() => {
+                chatService.getConversations().then(setConversations).catch(console.error);
+              }, 1000);
           }
       } catch (error) {
           console.error("Erro ao enviar", error);
+          setNewMessage(content);
+          setSendError("Falha ao enviar mensagem.");
       } finally {
           setSending(false);
       }
   };
 
   const scrollToBottom = () => {
-      setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: "smooth" }), 100);
+      if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+      scrollTimerRef.current = setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: "smooth" }), 100);
   };
+
+  const filteredConversations = conversations.filter((chat) => {
+    const term = searchTerm.trim().toLowerCase();
+    if (!term) return true;
+    return (
+      chat.user.name.toLowerCase().includes(term) ||
+      chat.user.username.toLowerCase().includes(term)
+    );
+  });
 
   const formatTime = (date: string) => {
       try { return new Date(date).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); } catch { return ""; }
@@ -173,15 +207,20 @@ export default function ChatPage() {
                     </h1>
                     <div className="relative group">
                         <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-zinc-500" size={16}/>
-                        <input placeholder="Buscar conversa..." className="w-full bg-zinc-950/50 border border-zinc-800 rounded-xl pl-10 pr-4 py-2.5 text-sm text-zinc-200 focus:outline-none focus:border-violet-500/50 transition-all"/>
+                        <input
+                            value={searchTerm}
+                            onChange={(e) => setSearchTerm(e.target.value)}
+                            placeholder="Buscar conversa..."
+                            className="w-full bg-zinc-950/50 border border-zinc-800 rounded-xl pl-10 pr-4 py-2.5 text-sm text-zinc-200 focus:outline-none focus:border-violet-500/50 transition-all"
+                        />
                     </div>
                 </div>
 
                 <div className="flex-1 overflow-y-auto custom-scrollbar p-3 space-y-1">
                     {loading ? (
                         <div className="text-center py-10 text-zinc-500"><Loader2 className="animate-spin mx-auto mb-2"/>Carregando...</div>
-                    ) : conversations.length > 0 ? (
-                        conversations.map(chat => (
+                    ) : filteredConversations.length > 0 ? (
+                        filteredConversations.map(chat => (
                             <button 
                                 key={chat.user.id} 
                                 onClick={() => handleSelectChat(chat)}
@@ -244,6 +283,9 @@ export default function ChatPage() {
                         </div>
 
                         <div className="p-4 bg-zinc-900 border-t border-zinc-800 shrink-0">
+                            {sendError && (
+                              <p className="text-xs text-red-400 mb-2">{sendError}</p>
+                            )}
                             <form onSubmit={handleSendMessage} className="flex items-end gap-2 bg-zinc-950 border border-zinc-800 rounded-2xl p-2 focus-within:border-violet-500/50 transition-all">
                                 <button type="button" className="p-2 text-zinc-400 hover:text-white"><Smile size={20}/></button>
                                 <input 
