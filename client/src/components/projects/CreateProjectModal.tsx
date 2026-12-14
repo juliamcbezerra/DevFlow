@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { X, ChevronRight, ChevronLeft, Rocket, Hash, Image as ImageIcon, Link as LinkIcon, CheckCircle2, Layout, Github, Globe, MessageSquare } from "lucide-react";
+import { X, ChevronRight, ChevronLeft, Rocket, Hash, Image as ImageIcon, Link as LinkIcon, CheckCircle2, Layout, Github, Globe, Lock, MessageSquare } from "lucide-react";
+import { toast } from "sonner";
 import api from "../../services/api";
 import { useNavigate } from "react-router-dom";
 import { ImagePickerModal } from "../ui/ImagePickerModal";
@@ -42,7 +43,8 @@ export function CreateProjectModal({ onClose, onCreated }: CreateProjectModalPro
         bannerUrl: "",
         github: "",
         discord: "",
-        website: ""
+        website: "",
+        isPublic: true
     });
 
     // Gera slug automaticamente a partir do nome
@@ -65,6 +67,7 @@ export function CreateProjectModal({ onClose, onCreated }: CreateProjectModalPro
                 slug: formData.slug.trim(),
                 description: formData.description.trim() || undefined,
                 tags: tagsArray,
+                isPublic: formData.isPublic,
                 avatarUrl: formData.avatarUrl || undefined,
                 bannerUrl: formData.bannerUrl || undefined,
                 socialLinks: {
@@ -76,6 +79,7 @@ export function CreateProjectModal({ onClose, onCreated }: CreateProjectModalPro
 
             const { data } = await api.post('/projects/create', payload);
             onCreated?.(data);
+            toast.success("Projeto criado com sucesso!");
             onClose();
             navigate(`/projects/${data.slug}`);
         } catch (err: any) {
@@ -115,6 +119,33 @@ export function CreateProjectModal({ onClose, onCreated }: CreateProjectModalPro
                         className="flex-1 bg-transparent border-none text-white p-3 focus:ring-0"
                         placeholder="rocketseat-education"
                     />
+                </div>
+            </div>
+            <div>
+                <label className="block text-xs font-bold text-zinc-400 uppercase mb-2">Visibilidade</label>
+                <div className="grid grid-cols-2 gap-3">
+                    <button
+                        type="button"
+                        onClick={() => setFormData(prev => ({ ...prev, isPublic: true }))}
+                        className={`p-3 rounded-xl border text-left transition-all flex items-start gap-2.5 ${formData.isPublic ? 'bg-violet-600/15 border-violet-500 text-white' : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:border-zinc-700'}`}
+                    >
+                        <Globe size={18} className={formData.isPublic ? 'text-violet-400 mt-0.5 shrink-0' : 'text-zinc-500 mt-0.5 shrink-0'} />
+                        <div>
+                            <div className="text-sm font-bold">Público</div>
+                            <div className="text-[11px] text-zinc-400">Visível para toda a comunidade</div>
+                        </div>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => setFormData(prev => ({ ...prev, isPublic: false }))}
+                        className={`p-3 rounded-xl border text-left transition-all flex items-start gap-2.5 ${!formData.isPublic ? 'bg-amber-500/10 border-amber-500 text-white' : 'bg-zinc-950 border-zinc-800 text-zinc-400 hover:border-zinc-700'}`}
+                    >
+                        <Lock size={18} className={!formData.isPublic ? 'text-amber-400 mt-0.5 shrink-0' : 'text-zinc-500 mt-0.5 shrink-0'} />
+                        <div>
+                            <div className="text-sm font-bold">Privado</div>
+                            <div className="text-[11px] text-zinc-400">Acesso apenas para membros</div>
+                        </div>
+                    </button>
                 </div>
             </div>
         </div>

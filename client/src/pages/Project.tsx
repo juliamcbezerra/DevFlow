@@ -5,19 +5,17 @@ import { Sidebar } from "../components/layout/Sidebar";
 import { useAuth } from "../context/AuthContext";
 import { projectService } from "../services/projectService";
 import { CreatePostWidget } from "../components/feed/CreatePostWidget"; 
-import { RichTextDisplay } from "../components/feed/RichTextDisplay";
-import { PostOptions } from "../components/feed/PostOptions"; 
+import { PostCard } from "../components/feed/PostCard";
 import { ProjectSidebar } from "../components/projects/ProjectSidebar"; 
 import { EditProjectModal } from "../components/projects/EditProjectModal";
 import { ProjectMembers } from "../components/projects/ProjectMembers";
+import { ConfirmModal } from "../components/ui/ConfirmModal";
 import api from "../services/api"; 
 import { motion, Variants } from "framer-motion";
+import { toast } from "sonner";
 import { 
-    Loader2, MessageCircle, ArrowBigUp, ArrowBigDown, Settings, 
-    Share2, Users, ShieldCheck, Terminal, LogOut, UserPlus, X, Trash2
+    Loader2, Settings, Users, ShieldCheck, Terminal, LogOut, UserPlus, X, Trash2, Lock
 } from "lucide-react";
-
-const postCardClass = "bg-zinc-900/60 backdrop-blur-md border border-zinc-800/80 rounded-2xl overflow-hidden hover:border-zinc-700/80 transition-all duration-300 shadow-sm hover:shadow-md hover:shadow-violet-900/5";
 
 export default function ProjectPage() {
   const { id } = useParams<{ id: string }>();
@@ -34,6 +32,8 @@ export default function ProjectPage() {
   const [showInviteModal, setShowInviteModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [showMembersModal, setShowMembersModal] = useState(false);
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [deletingProject, setDeletingProject] = useState(false);
   
   const [inviteUsername, setInviteUsername] = useState("");
   const [inviteRole, setInviteRole] = useState<'MEMBER' | 'ADMIN'>('MEMBER');
@@ -98,21 +98,24 @@ export default function ProjectPage() {
           console.error("Erro ao entrar/sair:", err);
           // 4. Se der erro, REVERTE para o estado anterior
           setProject(previousProjectState);
-          alert("Não foi possível realizar a ação. Tente novamente.");
+          toast.error("Não foi possível realizar a ação. Tente novamente.");
       }
   };
 
-  const handleDeleteProject = async () => {
+  const handleConfirmDeleteProject = async () => {
       if (!project) return;
-      if (!window.confirm("Tem certeza que deseja excluir este projeto? Esta ação não pode ser desfeita.")) return;
-      
+      setDeletingProject(true);
       try {
           await projectService.delete(project.id);
+          setShowDeleteModal(false);
+          toast.success("Projeto excluído.");
           navigate('/feed');
       } catch (err: any) {
           console.error("Erro ao deletar projeto:", err);
           const errorMsg = err.response?.data?.message || "Erro ao excluir projeto";
-          alert(errorMsg);
+          toast.error(errorMsg);
+      } finally {
+          setDeletingProject(false);
       }
   };
 
@@ -124,8 +127,8 @@ export default function ProjectPage() {
           await api.post(`/projects/${project.id}/invite`, { username: inviteUsername, role: inviteRole });
           setShowInviteModal(false);
           setInviteUsername("");
-          alert("Convite enviado!");
-      } catch (err) { alert("Erro ao convidar (Usuário não existe ou já é membro)"); }
+          toast.success("Convite enviado!");
+      } catch (err: any) { toast.error(err?.response?.data?.message || "Erro ao convidar (Usuário não existe ou já é membro)"); }
       finally { setInviting(false); }
   };
 
@@ -140,6 +143,10 @@ export default function ProjectPage() {
           ...prev,
           _count: { ...prev._count, posts: Math.max(0, prev._count.posts - 1) }
       } : null);
+  };
+
+  const handleEditPost = (updated: { id: string; content: string }) => {
+      setPosts(prev => prev.map(p => p.id === updated.id ? { ...p, content: updated.content } : p));
   };
 
   const votePost = async (e: React.MouseEvent, postId: string, intent: number) => {
@@ -196,10 +203,6 @@ export default function ProjectPage() {
     } catch (error) {
       console.error("Erro ao copiar link:", error);
     }
-  };
-
-  const formatDate = (dateString: string) => {
-    try { return new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }).format(new Date(dateString)); } catch (e) { return ""; }
   };
 
   if (loading) return <AppShell><Sidebar /><div className="flex-1 flex items-center justify-center h-screen"><Loader2 className="animate-spin text-violet-500"/></div></AppShell>;
@@ -265,6 +268,12 @@ export default function ProjectPage() {
                                             <ShieldCheck size={20} className="text-yellow-500 shrink-0" />
                                         </span>
                                     )}
+                                    {project.isPublic === false && (
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-zinc-800 border border-zinc-700 text-xs font-medium text-zinc-300 shrink-0">
+                                            <Lock size={12} className="text-amber-400" />
+                                            Privado
+                                        </span>
+                                    )}
                                 </h1>
                                 <p className="text-sm text-zinc-400 font-mono">c/{project.slug}</p>
                             </div>
@@ -287,7 +296,7 @@ export default function ProjectPage() {
                             )}                           
                             {project.myRole === 'OWNER' ? (
                                 <button 
-                                    onClick={handleDeleteProject} 
+                                    onClick={() => setShowDeleteModal(true)} 
                                     className={`px-6 py-2.5 rounded-xl font-bold text-xs transition-all shadow-lg flex items-center gap-2 bg-red-600/20 border border-red-500/50 text-red-400 hover:bg-red-600/30 hover:border-red-500 hover:text-red-300`}
                                 >
                                     <Trash2 size={14}/> Excluir Projeto
@@ -350,42 +359,16 @@ export default function ProjectPage() {
             {/* LISTA DE POSTS */}
             <motion.div variants={itemVariants} className="space-y-4">
                 {posts.map((post) => (
-                    <article key={post.id} className={postCardClass}>
-                        <div className="flex h-full">
-                            <div className="w-12 bg-zinc-950/30 flex flex-col items-center py-3 border-r border-zinc-800/50 gap-1 shrink-0">
-                                <button aria-label="Votar positivamente" onClick={(e) => votePost(e, post.id, 1)} className={`p-1 rounded transition-all active:scale-90 ${post.userVote === 1 ? 'text-orange-500 bg-orange-500/10' : 'text-zinc-500 hover:text-orange-500 hover:bg-zinc-800/50'}`}>
-                                    <ArrowBigUp size={24} strokeWidth={2} className={post.userVote === 1 ? 'fill-orange-500/20' : ''} />
-                                </button>
-                                <span className={`font-bold text-sm my-1 ${post.userVote !== 0 ? (post.userVote === 1 ? 'text-orange-500' : 'text-violet-500') : 'text-zinc-200'}`}>{post._count?.votes || 0}</span>
-                                <button aria-label="Votar negativamente" onClick={(e) => votePost(e, post.id, -1)} className={`p-1 rounded transition-all active:scale-90 ${post.userVote === -1 ? 'text-violet-500 bg-violet-500/10' : 'text-zinc-500 hover:text-violet-500 hover:bg-zinc-800/50'}`}>
-                                    <ArrowBigDown size={24} strokeWidth={2} className={post.userVote === -1 ? 'fill-violet-500/20' : ''} />
-                                </button>
-                            </div>
-                            
-                            <div className="flex-1 p-4 cursor-pointer hover:bg-zinc-900/40 transition-colors" onClick={() => navigate(`/post/${post.id}`)}>
-                                <div className="flex items-start justify-between mb-2 text-xs text-zinc-500">
-                                    <div className="flex items-center gap-2">
-                                        <Link to={`/profile/${post.author.username}`} onClick={e => e.stopPropagation()} className="flex items-center gap-2 group">
-                                            <img src={post.author.avatarUrl || `https://ui-avatars.com/api/?name=${encodeURIComponent(post.author.name)}`} alt={post.author.name} className="w-5 h-5 rounded-full bg-zinc-800"/>
-                                            <span className="font-bold text-zinc-300 group-hover:text-white transition-colors">@{post.author.username}</span>
-                                        </Link>
-                                        <span>•</span>
-                                        <span>{formatDate(post.createdAt)}</span>
-                                    </div>
-                                    <PostOptions postId={post.id} authorId={post.author.id} onDeleteSuccess={handleDeletePost} />
-                                </div>
-                                
-                                <div className="mb-3 text-sm relative max-h-[300px] overflow-hidden mask-linear-fade">
-                                    <RichTextDisplay content={post.content} className="line-clamp-6" />
-                                </div>
-                                
-                                <div className="flex gap-4 text-zinc-500 text-xs font-bold pt-1">
-                                    <button className="flex items-center gap-2 hover:bg-zinc-800/50 px-2 py-1 rounded transition-colors"><MessageCircle size={16}/> {post._count?.comments || 0} Comentários</button>
-                                    <button onClick={(e) => handleSharePost(e, post.id)} className="flex items-center gap-2 hover:bg-zinc-800/50 px-2 py-1 rounded transition-colors"><Share2 size={16}/> {copiedPostId === post.id ? "Link copiado!" : "Compartilhar"}</button>
-                                </div>
-                            </div>
-                        </div>
-                    </article>
+                    <PostCard
+                      key={post.id}
+                      post={post}
+                      showProject={false}
+                      copied={copiedPostId === post.id}
+                      onVote={votePost}
+                      onShare={handleSharePost}
+                      onDeleteSuccess={handleDeletePost}
+                      onEditSuccess={handleEditPost}
+                    />
                 ))}
                 
                 {posts.length === 0 && (
@@ -468,6 +451,17 @@ export default function ProjectPage() {
                 _count: { ...prev._count, members: Math.max(0, prev._count.members - 1) }
             }) : null);
         }}
+    />
+    {/* MODAL DE EXCLUSÃO DE PROJETO */}
+    <ConfirmModal
+        isOpen={showDeleteModal}
+        onClose={() => setShowDeleteModal(false)}
+        onConfirm={handleConfirmDeleteProject}
+        title="Excluir Projeto?"
+        description="Tem certeza que deseja excluir este projeto? Esta ação não pode ser desfeita e removerá posts e membros."
+        confirmText="Sim, excluir"
+        isDestructive={true}
+        isLoading={deletingProject}
     />
     </AppShell>
   );

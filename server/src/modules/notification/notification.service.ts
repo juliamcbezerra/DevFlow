@@ -18,7 +18,8 @@ export class NotificationService {
     type: NotificationType,
     triggerUserId?: string,
     projectId?: string,    
-    inviteRole?: Role 
+    inviteRole?: Role,
+    postId?: string,
   ) {
     // 1. Salva no Banco
     const notification = await this.prisma.notification.create({
@@ -29,9 +30,10 @@ export class NotificationService {
         triggerUserId,
         projectId,
         inviteRole,
+        postId,
       },
       include: { 
-          triggerUser: { select: { name: true, avatarUrl: true } },
+          triggerUser: { select: { name: true, avatarUrl: true, username: true } },
           project: { select: { id: true, name: true, slug: true } } 
       }
     });
@@ -46,16 +48,25 @@ export class NotificationService {
     return notification;
   }
 
-  async findAll(userId: string) {
-    return this.prisma.notification.findMany({
+  async findAll(userId: string, options?: { cursor?: string; limit?: number | string }) {
+    const safeLimit = Math.min(Math.max(Number(options?.limit) || 20, 1), 50);
+
+    const rows = await this.prisma.notification.findMany({
       where: { userId },
-      orderBy: { createdAt: 'desc' },
-      take: 20,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: safeLimit + 1,
+      ...(options?.cursor ? { cursor: { id: options.cursor }, skip: 1 } : {}),
       include: {
         triggerUser: { select: { name: true, avatarUrl: true, username: true } },
         project: { select: { id: true, name: true, slug: true } },
       }
     });
+
+    const hasMore = rows.length > safeLimit;
+    const items = hasMore ? rows.slice(0, safeLimit) : rows;
+    const nextCursor = hasMore ? items[items.length - 1].id : null;
+
+    return { items, nextCursor };
   }
 
   async markAsRead(userId: string) {

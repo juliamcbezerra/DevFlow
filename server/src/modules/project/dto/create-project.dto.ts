@@ -3,6 +3,7 @@ import { Transform } from 'class-transformer';
 import {
   ArrayMaxSize,
   IsArray,
+  IsBoolean,
   IsNotEmpty,
   IsObject,
   IsOptional,
@@ -79,4 +80,8 @@ export class CreateProjectDto {
     discord?: string;
     website?: string;
   };
+
+  @IsOptional()
+  @IsBoolean()
+  isPublic?: boolean;
 }

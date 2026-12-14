@@ -102,6 +102,7 @@ export class UserService {
       httpOnly: true,
       secure: process.env.NODE_ENV === 'production',
       sameSite: 'lax',
+      path: '/',
     });
 
     return { message: 'Conta excluída com sucesso.' };

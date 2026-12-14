@@ -8,11 +8,13 @@ import api from "../services/api";
 import { ConfirmModal } from "../components/ui/ConfirmModal";
 import { ImagePickerModal } from "../components/ui/ImagePickerModal";
 import { ImageInput } from "../components/ui/ImageInput";
+import { TagSelector } from "../components/ui/TagSelector";
 import { useImagePicker } from "../hooks/useImagePicker";
 import { 
-    User, Shield, Trash2, Save, Loader2, 
+    User, Shield, Trash2, Save, Loader2, LogOut,
     MapPin, Globe, Github, Linkedin, Instagram, KeyRound, Mail, Hash, X, Moon, Sun, Monitor, CheckCircle
 } from "lucide-react";
+import { toast } from "sonner";
 
 // --- Componente Auxiliar: InputGroup (Mantido) ---
 const InputGroup = ({ label, icon: Icon, value, onChange, placeholder, type = "text" }: {
@@ -40,13 +42,12 @@ const InputGroup = ({ label, icon: Icon, value, onChange, placeholder, type = "t
 );
 
 export default function SettingsPage() {
-    const { user, signOut, updateUser } = useAuth();
+    const { user, signOut, signOutAll, updateUser } = useAuth();
     const navigate = useNavigate();
     
     const [loading, setLoading] = useState(false);
     
     // Tags
-    const [customTag, setCustomTag] = useState("");
     const suggestedTags = ["React", "Node.js", "TypeScript", "Python", "DevOps", "UI/UX", "AI", "Mobile"];
 
     // Interface Settings (Mock por enquanto)
@@ -95,6 +96,8 @@ export default function SettingsPage() {
     const [showDeleteModal, setShowDeleteModal] = useState(false);
     const [deletePassword, setDeletePassword] = useState("");
     const [deleteError, setDeleteError] = useState<string | null>(null);
+    const [showLogoutAllModal, setShowLogoutAllModal] = useState(false);
+    const [loggingOutAll, setLoggingOutAll] = useState(false);
     const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
 
     // Função auxiliar para fechar e limpar o modal de exclusão
@@ -102,35 +105,6 @@ export default function SettingsPage() {
         setShowDeleteModal(false);
         setDeletePassword("");
         setDeleteError(null);
-    };
-
-    // --- LÓGICA DE TAGS (Mantida) ---
-    const normalizeTag = (tag: string) => tag.trim().toLowerCase();
-
-    const toggleTag = (tag: string) => {
-        const normalizedTag = normalizeTag(tag);
-        if (!normalizedTag) return;
-        
-        setProfileData(prev => {
-            const exists = prev.interestTags.includes(normalizedTag);
-            return {
-                ...prev,
-                interestTags: exists 
-                    ? prev.interestTags.filter(t => t !== normalizedTag)
-                    : [...prev.interestTags, normalizedTag]
-            };
-        });
-    };
-
-    const handleCustomTagKeyDown = (e: React.KeyboardEvent) => {
-        if (e.key === 'Enter') {
-            e.preventDefault();
-            const tagToAdd = normalizeTag(customTag); 
-            if (tagToAdd) {
-                toggleTag(tagToAdd);
-                setCustomTag("");
-            }
-        }
     };
 
     // 1. SALVAR PERFIL
@@ -228,6 +202,20 @@ export default function SettingsPage() {
     const handleConfirmDelete = async () => {
         setShowDeleteSuccessModal(false);
         await signOut();
+    };
+
+    const handleConfirmLogoutAll = async () => {
+        setLoggingOutAll(true);
+        try {
+            await signOutAll();
+            toast.success("Todas as sessões foram encerradas.");
+        } catch (error: any) {
+            const msg = error?.response?.data?.message || "Erro ao encerrar sessões.";
+            toast.error(Array.isArray(msg) ? msg[0] : msg);
+            setShowLogoutAllModal(false);
+        } finally {
+            setLoggingOutAll(false);
+        }
     };
 
     return (
@@ -346,36 +334,13 @@ export default function SettingsPage() {
                                 <h2 className="text-lg font-bold text-white">Interesses e Tags</h2>
                             </div>
 
-                            <div className="space-y-4">
-                                {/* Tags Selecionadas */}
-                                <div className="flex flex-wrap gap-2 mb-4 min-h-10">
-                                    {profileData.interestTags.length > 0 ? profileData.interestTags.map(tag => (
-                                        <button key={tag} onClick={() => toggleTag(tag)} className="px-3 py-1 bg-violet-500/20 text-violet-300 border border-violet-500/40 rounded-lg text-xs font-bold flex items-center gap-1 hover:bg-red-500/20 hover:text-red-400 hover:border-red-500/50 transition-all group">
-                                            #{tag} <X size={12} className="opacity-50 group-hover:opacity-100"/>
-                                        </button>
-                                    )) : <span className="text-zinc-600 text-sm italic">Nenhuma tag selecionada.</span>}
-                                </div>
-
-                                {/* Input Custom */}
-                                <div className="relative group">
-                                    <input 
-                                        value={customTag}
-                                        onChange={(e) => setCustomTag(e.target.value)}
-                                        onKeyDown={handleCustomTagKeyDown}
-                                        className="w-full bg-zinc-950 px-4 py-2.5 rounded-xl border border-zinc-800 text-sm text-zinc-200 focus:outline-none focus:border-pink-500/50 transition-all placeholder:text-zinc-700" 
-                                        placeholder="Digite uma tag nova e aperte Enter..." 
-                                    />
-                                </div>
-
-                                {/* Sugestões */}
-                                <div className="flex flex-wrap gap-2 mt-2">
-                                    {suggestedTags.filter(t => !profileData.interestTags.includes(normalizeTag(t))).map(tag => (
-                                        <button key={tag} onClick={() => toggleTag(tag)} className="px-3 py-1.5 rounded-lg text-xs font-bold border border-zinc-800 bg-zinc-900 text-zinc-400 hover:border-zinc-600 hover:text-white transition-all">
-                                            + {tag}
-                                        </button>
-                                    ))}
-                                </div>
-                            </div>
+                            <TagSelector
+                                tags={profileData.interestTags}
+                                onChange={(interestTags) => setProfileData(prev => ({ ...prev, interestTags }))}
+                                suggestedTags={suggestedTags}
+                                normalize={true}
+                                placeholder="Digite uma tag nova e aperte Enter..."
+                            />
                         </section>
 
                         {/* CARD: CONEXÕES */}
@@ -463,6 +428,20 @@ export default function SettingsPage() {
                                     </div>
                                 </div>
                             )}
+
+                            <div className="border-t border-zinc-800/60 mt-6 pt-6">
+                                <h3 className="text-sm font-bold text-white mb-1">Sessões Ativas</h3>
+                                <p className="text-xs text-zinc-400 mb-4 leading-relaxed">
+                                    Desconecte todos os navegadores e dispositivos conectados à sua conta.
+                                </p>
+                                <button
+                                    type="button"
+                                    onClick={() => setShowLogoutAllModal(true)}
+                                    className="w-full bg-zinc-800 hover:bg-zinc-700 text-zinc-200 py-2.5 rounded-xl font-bold text-xs transition-colors border border-zinc-700 flex items-center justify-center gap-2"
+                                >
+                                    <LogOut size={14} /> Encerrar todas as sessões
+                                </button>
+                            </div>
                         </section>
 
                         {/* CARD: ZONA DE PERIGO */}
@@ -562,6 +541,18 @@ export default function SettingsPage() {
                             <Trash2 size={48} className="text-red-500"/>
                         </div>
                     }
+                />
+
+                {/* 5. MODAL DE ENCERRAR TODAS AS SESSÕES */}
+                <ConfirmModal
+                    isOpen={showLogoutAllModal}
+                    onClose={() => !loggingOutAll && setShowLogoutAllModal(false)}
+                    onConfirm={handleConfirmLogoutAll}
+                    title="Encerrar todas as sessões?"
+                    description="Isso desconectará você deste navegador e de todos os outros dispositivos em que estiver logado."
+                    confirmText="Encerrar sessões"
+                    isDestructive={true}
+                    isLoading={loggingOutAll}
                 />
             </div>
         </AppShell>

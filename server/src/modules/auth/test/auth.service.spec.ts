@@ -72,16 +72,72 @@ describe('AuthService', () => {
     });
 
     it('should verify user and clear verificationToken', async () => {
-      prismaMock.user.findFirst.mockResolvedValue({ id: 'u1' });
+      prismaMock.user.findFirst.mockResolvedValue({
+        id: 'u1',
+        verificationTokenExpires: new Date(Date.now() + 60_000),
+      });
       prismaMock.user.update.mockResolvedValue({ id: 'u1', isVerified: true });
 
       const res = await service.verifyEmail('valid-token');
 
       expect(prismaMock.user.update).toHaveBeenCalledWith({
         where: { id: 'u1' },
-        data: { isVerified: true, verificationToken: null },
+        data: { isVerified: true, verificationToken: null, verificationTokenExpires: null },
       });
       expect(res.message).toContain('verificado');
+    });
+
+    it('should clear token and throw BadRequestException when verificationToken is expired', async () => {
+      prismaMock.user.findFirst.mockResolvedValue({
+        id: 'u1',
+        verificationTokenExpires: new Date(Date.now() - 1000),
+      });
+      prismaMock.user.update.mockResolvedValue({});
+
+      await expect(service.verifyEmail('expired-token')).rejects.toThrow(BadRequestException);
+      expect(prismaMock.user.update).toHaveBeenCalledWith({
+        where: { id: 'u1' },
+        data: { verificationToken: null, verificationTokenExpires: null },
+      });
+    });
+  });
+
+  describe('resendVerificationEmail', () => {
+    it('should return identical generic response for missing, verified, and unverified emails and only send email for unverified', async () => {
+      prismaMock.user.findUnique.mockResolvedValueOnce(null);
+      const missingRes = await service.resendVerificationEmail('missing@devflow.com');
+
+      prismaMock.user.findUnique.mockResolvedValueOnce({
+        id: 'u-ver',
+        email: 'verified@devflow.com',
+        isVerified: true,
+      });
+      const verifiedRes = await service.resendVerificationEmail('verified@devflow.com');
+
+      prismaMock.user.findUnique.mockResolvedValueOnce({
+        id: 'u-unver',
+        email: 'unverified@devflow.com',
+        isVerified: false,
+      });
+      prismaMock.user.update.mockResolvedValue({});
+      mailServiceMock.sendVerificationEmail.mockResolvedValue(undefined);
+      const unverifiedRes = await service.resendVerificationEmail('UNVERIFIED@devflow.com');
+
+      expect(missingRes).toEqual(verifiedRes);
+      expect(verifiedRes).toEqual(unverifiedRes);
+      expect(prismaMock.user.update).toHaveBeenCalledTimes(1);
+      expect(prismaMock.user.update).toHaveBeenCalledWith({
+        where: { id: 'u-unver' },
+        data: {
+          verificationToken: expect.any(String),
+          verificationTokenExpires: expect.any(Date),
+        },
+      });
+      expect(mailServiceMock.sendVerificationEmail).toHaveBeenCalledTimes(1);
+      expect(mailServiceMock.sendVerificationEmail).toHaveBeenCalledWith(
+        'unverified@devflow.com',
+        expect.any(String),
+      );
     });
   });
 
@@ -143,9 +199,42 @@ describe('AuthService', () => {
       expect(res.cookie).toHaveBeenCalledWith(
         'access_token',
         'signed-jwt',
-        expect.objectContaining({ httpOnly: true, sameSite: 'lax' }),
+        expect.objectContaining({ httpOnly: true, sameSite: 'lax', path: '/' }),
       );
-      expect(out.access_token).toBe('signed-jwt');
+      expect((out as any).access_token).toBeUndefined();
+      expect(out.user.id).toBe('u1');
+    });
+  });
+
+  describe('getMe', () => {
+    it('should return safe user data without isVerified when user exists and is verified', async () => {
+      prismaMock.user.findUnique.mockResolvedValue({
+        id: 'u1',
+        email: 'dev@devflow.com',
+        name: 'Dev',
+        username: 'dev',
+        avatarUrl: null,
+        bannerUrl: null,
+        bio: null,
+        location: null,
+        socialLinks: null,
+        interestTags: ['ts'],
+        onboardingCompleted: true,
+        isVerified: true,
+      });
+
+      const me = await service.getMe('u1');
+
+      expect(me).toEqual(expect.objectContaining({ id: 'u1', username: 'dev', onboardingCompleted: true }));
+      expect((me as any).isVerified).toBeUndefined();
+    });
+
+    it('should throw UnauthorizedException when user is missing or not verified', async () => {
+      prismaMock.user.findUnique.mockResolvedValueOnce(null);
+      await expect(service.getMe('u-missing')).rejects.toThrow(UnauthorizedException);
+
+      prismaMock.user.findUnique.mockResolvedValueOnce({ id: 'u2', isVerified: false });
+      await expect(service.getMe('u2')).rejects.toThrow(UnauthorizedException);
     });
   });
 
@@ -225,8 +314,26 @@ describe('AuthService', () => {
       });
       expect(res.clearCookie).toHaveBeenCalledWith(
         'access_token',
-        expect.objectContaining({ httpOnly: true, sameSite: 'lax' }),
+        expect.objectContaining({ httpOnly: true, sameSite: 'lax', path: '/' }),
       );
+    });
+  });
+
+  describe('signOutAll', () => {
+    it('should delete all user sessions and clear cookie', async () => {
+      prismaMock.session.deleteMany.mockResolvedValue({ count: 3 });
+      const res = { clearCookie: jest.fn() } as any;
+
+      const out = await service.signOutAll('u1', res);
+
+      expect(prismaMock.session.deleteMany).toHaveBeenCalledWith({
+        where: { userId: 'u1' },
+      });
+      expect(res.clearCookie).toHaveBeenCalledWith(
+        'access_token',
+        expect.objectContaining({ httpOnly: true, sameSite: 'lax', path: '/' }),
+      );
+      expect(out.message).toContain('sessões');
     });
   });
 });

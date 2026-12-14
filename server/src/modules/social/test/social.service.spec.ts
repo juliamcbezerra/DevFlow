@@ -42,6 +42,7 @@ describe('SocialService & FeedService', () => {
         create: jest.fn(),
         findMany: jest.fn(),
         findUnique: jest.fn(),
+        update: jest.fn(),
       },
       vote: {
         findUnique: jest.fn(),
@@ -124,23 +125,39 @@ describe('SocialService & FeedService', () => {
       prisma.post.findMany.mockResolvedValue([
         {
           id: 'p1',
-          votes: [
-            { userId: 'u1', value: 1 },
-            { userId: 'u2', value: 1 },
-          ],
+          voteScore: 2,
+          votes: [{ value: 1 }],
           _count: { comments: 3 },
         },
       ]);
 
       const result = await service.findAllByProject('proj-1', 'u1');
 
-      expect(result).toEqual([
-        {
-          id: 'p1',
-          userVote: 1,
-          _count: { comments: 3, votes: 2 },
-        },
+      expect(result).toEqual({
+        items: [
+          {
+            id: 'p1',
+            voteScore: 2,
+            userVote: 1,
+            _count: { comments: 3, votes: 2 },
+          },
+        ],
+        nextCursor: null,
+      });
+    });
+
+    it('should paginate with nextCursor when more rows exist than limit', async () => {
+      prisma.project.findUnique.mockResolvedValue({ id: 'proj-1', isPublic: true });
+      prisma.post.findMany.mockResolvedValue([
+        { id: 'p1', voteScore: 1, votes: [], _count: { comments: 0 } },
+        { id: 'p2', voteScore: 0, votes: [], _count: { comments: 0 } },
+        { id: 'p3', voteScore: 0, votes: [], _count: { comments: 0 } },
       ]);
+
+      const result = await service.findAllByProject('proj-1', 'u1', { limit: 2 });
+
+      expect(result.items).toHaveLength(2);
+      expect(result.nextCursor).toBe('p2');
     });
   });
 
@@ -169,11 +186,15 @@ describe('SocialService & FeedService', () => {
       expect(prisma.vote.create).toHaveBeenCalledWith({
         data: { value: 1, userId: 'u1', postId: 'p1' },
       });
+      expect(prisma.post.update).toHaveBeenCalledWith({
+        where: { id: 'p1' },
+        data: { voteScore: { increment: 1 } },
+      });
       expect(notificationServiceMock.createAndSend).toHaveBeenCalled();
       expect(result).toEqual({ success: true });
     });
 
-    it('should update vote when value differs and delete when same', async () => {
+    it('should update vote and voteScore atomically when value differs and delete when same', async () => {
       prisma.post.findFirst.mockResolvedValue({
         id: 'p1',
         authorId: 'u1',
@@ -186,10 +207,37 @@ describe('SocialService & FeedService', () => {
         where: { id: 'v1' },
         data: { value: -1 },
       });
+      expect(prisma.post.update).toHaveBeenCalledWith({
+        where: { id: 'p1' },
+        data: { voteScore: { increment: -2 } },
+      });
 
       prisma.vote.findUnique.mockResolvedValueOnce({ id: 'v1', value: 1 });
       await service.toggleVote('u1', 'p1', { value: 1 });
       expect(prisma.vote.delete).toHaveBeenCalledWith({ where: { id: 'v1' } });
+      expect(prisma.post.update).toHaveBeenCalledWith({
+        where: { id: 'p1' },
+        data: { voteScore: { increment: -1 } },
+      });
+    });
+
+    it('toggleCommentVote should update comment voteScore atomically inside transaction', async () => {
+      prisma.comment.findUnique.mockResolvedValue({
+        id: 'c1',
+        post: { deletedAt: null, projectId: null, project: null },
+      });
+      prisma.vote.findUnique.mockResolvedValueOnce(null);
+      prisma.vote.create.mockResolvedValueOnce({ id: 'vc1', value: 1 });
+
+      await service.toggleCommentVote('u1', 'c1', { value: 1 });
+
+      expect(prisma.vote.create).toHaveBeenCalledWith({
+        data: { value: 1, userId: 'u1', commentId: 'c1' },
+      });
+      expect(prisma.comment.update).toHaveBeenCalledWith({
+        where: { id: 'c1' },
+        data: { voteScore: { increment: 1 } },
+      });
     });
   });
 
@@ -230,6 +278,85 @@ describe('SocialService & FeedService', () => {
         expect.stringContaining('comentou'),
         'COMMENT',
         'u1',
+        undefined,
+        undefined,
+        'p1',
+      );
+    });
+
+    it('createComment with parentId should send REPLY notification to parent author and avoid duplicate COMMENT if same author', async () => {
+      prisma.post.findFirst.mockResolvedValue({
+        id: 'p1',
+        authorId: 'u2',
+        projectId: null,
+        project: null,
+      });
+      prisma.comment.findUnique.mockResolvedValue({
+        id: 'parent1',
+        postId: 'p1',
+        authorId: 'u2',
+      });
+      const mockReply = {
+        id: 'c2',
+        content: 'reply',
+        author: { id: 'u1', name: 'User', username: 'user', avatarUrl: null },
+      };
+      prisma.comment.create.mockResolvedValue(mockReply);
+
+      const res = await service.createComment('u1', 'p1', { content: 'reply', parentId: 'parent1' });
+
+      expect(res).toEqual(mockReply);
+      expect(notificationServiceMock.createAndSend).toHaveBeenCalledTimes(1);
+      expect(notificationServiceMock.createAndSend).toHaveBeenCalledWith(
+        'u2',
+        expect.stringContaining('respondeu'),
+        'REPLY',
+        'u1',
+        undefined,
+        undefined,
+        'p1',
+      );
+    });
+
+    it('createComment with parentId from different user should notify both parent author (REPLY) and post author (COMMENT)', async () => {
+      prisma.post.findFirst.mockResolvedValue({
+        id: 'p1',
+        authorId: 'u3',
+        projectId: null,
+        project: null,
+      });
+      prisma.comment.findUnique.mockResolvedValue({
+        id: 'parent1',
+        postId: 'p1',
+        authorId: 'u2',
+      });
+      const mockReply = {
+        id: 'c2',
+        content: 'reply',
+        author: { id: 'u1', name: 'User', username: 'user', avatarUrl: null },
+      };
+      prisma.comment.create.mockResolvedValue(mockReply);
+
+      await service.createComment('u1', 'p1', { content: 'reply', parentId: 'parent1' });
+
+      expect(notificationServiceMock.createAndSend).toHaveBeenCalledTimes(2);
+      expect(notificationServiceMock.createAndSend).toHaveBeenCalledWith(
+        'u2',
+        expect.stringContaining('respondeu'),
+        'REPLY',
+        'u1',
+        undefined,
+        undefined,
+        'p1',
+      );
+      expect(notificationServiceMock.createAndSend).toHaveBeenCalledWith(
+        'u3',
+        expect.stringContaining('comentou'),
+        'COMMENT',
+        'u1',
+        undefined,
+        undefined,
+        'p1',
       );
     });
 
@@ -243,11 +370,9 @@ describe('SocialService & FeedService', () => {
           content: 'text',
           createdAt,
           parentId: null,
+          voteScore: 0,
           author: { id: 'u1', name: 'User' },
-          votes: [
-            { userId: 'u1', value: 1 },
-            { userId: 'u2', value: -1 },
-          ],
+          votes: [{ value: 1 }],
         },
       ]);
 

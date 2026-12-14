@@ -11,6 +11,7 @@ import { PrismaModule } from './prisma/prisma.module';
 import { UploadModule } from './upload/upload.module';
 import { ProjectModule } from './modules/project/project.module';
 import { GatewayModule } from './gateway/gateway.module';
+import { HealthModule } from './modules/health/health.module';
 
 @Module({
   imports: [
@@ -28,6 +29,7 @@ import { GatewayModule } from './gateway/gateway.module';
     ProjectModule,
     GatewayModule,
     UploadModule,
+    HealthModule,
   ],
   controllers: [],
   providers: [

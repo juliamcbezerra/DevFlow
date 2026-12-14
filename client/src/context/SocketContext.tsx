@@ -3,6 +3,7 @@
 
 import { createContext, useContext, useEffect, useMemo, useState, ReactNode } from 'react';
 import { io, Socket } from 'socket.io-client';
+import { useAuth } from './AuthContext';
 
 interface SocketContextType {
   socket: Socket | null;
@@ -17,35 +18,13 @@ const SocketContext = createContext<SocketContextType>({
 export const useSocket = () => useContext(SocketContext);
 
 export const SocketProvider = ({ children }: { children: ReactNode }) => {
+  const { user } = useAuth();
   const [socket, setSocket] = useState<Socket | null>(null);
   const [isConnected, setIsConnected] = useState(false);
-  const [token, setToken] = useState<string | null>(null);
 
-  // 🔄 Monitora mudanças no localStorage
+  // Conecta via cookie HttpOnly quando houver sessão autenticada
   useEffect(() => {
-    const checkToken = () => {
-      const storedToken = localStorage.getItem('@DevFlow:token');
-      setToken(storedToken);
-    };
-
-    // Verifica imediatamente
-    checkToken();
-
-    // Escuta mudanças no localStorage e eventos customizados de login/logout
-    window.addEventListener('storage', checkToken);
-    window.addEventListener('userLoggedIn', checkToken);
-    window.addEventListener('userLoggedOut', checkToken);
-
-    return () => {
-      window.removeEventListener('storage', checkToken);
-      window.removeEventListener('userLoggedIn', checkToken);
-      window.removeEventListener('userLoggedOut', checkToken);
-    };
-  }, []);
-
-  // 🚀 Conecta quando tiver token
-  useEffect(() => {
-    if (!token) {
+    if (!user?.id) {
       setSocket(null);
       setIsConnected(false);
       return;
@@ -53,9 +32,7 @@ export const SocketProvider = ({ children }: { children: ReactNode }) => {
 
     const newSocket = io(import.meta.env.VITE_SOCKET_URL, {
       transports: ['websocket'],
-      auth: {
-        token: token,
-      },
+      withCredentials: true,
     });
 
     newSocket.on('connect', () => {
@@ -76,7 +53,7 @@ export const SocketProvider = ({ children }: { children: ReactNode }) => {
       newSocket.disconnect();
       setIsConnected(false);
     };
-  }, [token]);
+  }, [user?.id]);
 
   const value = useMemo(() => ({ socket, isConnected }), [socket, isConnected]);
 

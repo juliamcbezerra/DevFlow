@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams, Link, useNavigate } from "react-router-dom";
-import { CheckCircle2, XCircle, Loader2, ArrowRight } from "lucide-react";
+import { CheckCircle2, XCircle, Loader2, ArrowRight, Mail } from "lucide-react";
 import { motion } from "framer-motion";
+import { toast } from "sonner";
 import api from "../services/api"; 
 
 export default function VerifyEmailPage() {
@@ -11,6 +12,9 @@ export default function VerifyEmailPage() {
 
   const [status, setStatus] = useState<'loading' | 'success' | 'error'>('loading');
   const [errorMessage, setErrorMessage] = useState('');
+  const [resendEmail, setResendEmail] = useState('');
+  const [resending, setResending] = useState(false);
+  const [resent, setResent] = useState(false);
   const attemptedTokenRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -42,14 +46,25 @@ export default function VerifyEmailPage() {
     };
   }, [token, navigate]);
 
-  // Função para reenviar o e-mail (se o token falhar)
-  const handleResendVerification = async () => {
-    // Nota: Para reenviar o email, você precisaria do email do usuário. 
-    // Como você não o tem diretamente aqui, precisaria de uma rota no backend que 
-    // reenvie o email baseado no token inválido, ou ter armazenado o email na sessão.
-    // Para simplificar, vamos pedir para o usuário ir para a tela de login.
-    navigate('/login', { state: { error: "Seu link expirou. Tente logar para reenviar a verificação." } });
-  }
+  const handleResendSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resendEmail.trim()) {
+      toast.error("Informe seu e-mail.");
+      return;
+    }
+
+    setResending(true);
+    try {
+      const { data } = await api.post('/auth/resend-verification', { email: resendEmail.trim() });
+      toast.success(data?.message || "Se o e-mail existir, enviaremos um novo link.");
+      setResent(true);
+    } catch (err: any) {
+      const msg = err?.response?.data?.message || "Erro ao reenviar link de verificação.";
+      toast.error(Array.isArray(msg) ? msg[0] : msg);
+    } finally {
+      setResending(false);
+    }
+  };
 
   return (
     <div className="min-h-screen bg-[#020205] text-zinc-100 flex items-center justify-center p-4 relative overflow-hidden">
@@ -90,7 +105,31 @@ export default function VerifyEmailPage() {
                 <>
                     <h1 className="text-2xl font-bold text-white mb-2">Falha na Verificação</h1>
                     <p className="text-zinc-400 mb-6">{errorMessage}</p>
-                    <p className="text-sm text-zinc-500 mb-6">Tente fazer login novamente. Se a conta não estiver verificada, o sistema deve te dar a opção de reenviar o link.</p>
+                    <form onSubmit={handleResendSubmit} className="space-y-3 mb-5 text-left">
+                      <label className="text-xs font-bold text-zinc-400 uppercase block">Solicitar novo link</label>
+                      <div className="flex items-center bg-zinc-950 border border-zinc-800 rounded-xl px-3 focus-within:border-violet-500 transition-colors">
+                        <Mail size={16} className="text-zinc-500 shrink-0" />
+                        <input
+                          type="email"
+                          required
+                          value={resendEmail}
+                          onChange={(e) => {
+                            setResendEmail(e.target.value);
+                            if (resent) setResent(false);
+                          }}
+                          placeholder="seu@email.com"
+                          className="w-full bg-transparent border-none text-white p-2.5 text-sm outline-none"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={resending || resent}
+                        className="w-full bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white font-bold py-2.5 rounded-xl text-sm transition-colors flex items-center justify-center gap-2"
+                      >
+                        {resending && <Loader2 size={16} className="animate-spin" />}
+                        {resent ? "Link reenviado!" : "Reenviar link de verificação"}
+                      </button>
+                    </form>
                     <Link to="/login" className="flex items-center justify-center gap-2 w-full bg-zinc-800 hover:bg-zinc-700 text-white font-bold py-3 rounded-xl transition-colors">
                         Voltar para o Login
                     </Link>

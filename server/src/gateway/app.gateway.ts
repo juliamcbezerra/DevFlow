@@ -41,13 +41,10 @@ export class AppGateway implements OnGatewayConnection, OnGatewayDisconnect, OnG
   }
 
   private extractToken(client: Socket): string | null {
-    const authToken = client.handshake.auth?.token;
-    const headerAuth = client.handshake.headers?.authorization;
     const rawCookie = client.handshake.headers?.cookie;
+    let token: string | string[] | undefined;
 
-    let token = authToken || headerAuth;
-
-    if (!token && typeof rawCookie === 'string') {
+    if (typeof rawCookie === 'string') {
       const match = rawCookie
         .split(';')
         .map((c) => c.trim())
@@ -55,6 +52,10 @@ export class AppGateway implements OnGatewayConnection, OnGatewayDisconnect, OnG
       if (match) {
         token = decodeURIComponent(match.slice('access_token='.length));
       }
+    }
+
+    if (!token) {
+      token = client.handshake.auth?.token || client.handshake.headers?.authorization;
     }
 
     if (!token) return null;
